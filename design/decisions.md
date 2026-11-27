@@ -963,3 +963,14 @@ Claude와 agy 변환 명령은 호출마다 고유한 환경 변수 할당으로
 | th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
 |---|---|---|---|---|---|---|---|---|---|---|
 | pre | 워커 완료·실패 시 post | P7b | P7b | P7b | 기존 유지 | 기존 사건 표시로 중복 방지 | 기존 사건 표시로 중복 방지 | 기존 사건 표시로 중복 방지 | P7c | 셸에서 직접 호출한 job은 pre, `--wait`는 post도 기록; 분리 job post 미구현 |
+
+
+## TH-D62. Git merge와 push를 공통 실행 사건으로 기록한다
+
+전역 Git hook은 push 시작과 성공한 merge를 공통 파이프라인에 기록하고 기존 저장소 hook을 연결한다. 그 밖의 Git 표준 hook도 인자와 표준 입력을 보존하여 저장소 hook에 연결한다. merge는 이미 성공한 시점이므로 pre/post를 함께 기록한다. pre-push hook은 최종 push 결과를 알 수 없다. 다른 전역 hooksPath 설정은 덮어쓰지 않으며 로컬 hooksPath가 있는 저장소는 전역 hook을 우회한다. team-harness의 로컬 hook은 별도로 기록한다.
+
+### 적용 경로:
+
+| th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 없음(git 실행 안 함) | 없음 | 없음 | protocol 통합 단계가 git merge/push를 쓰면 전역 hook이 같이 동작 | 없음 | 없음 | 에이전트가 Bash로 친 git push/merge도 git hook에서 기록 | 동일 | 동일 | 전역 `~/.team-harness/githooks/{pre-push,post-merge}` + team-harness `.githooks` | 사용자가 셸에서 직접 친 `git merge`·`git push` |

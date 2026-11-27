@@ -12,7 +12,7 @@
 | ⑥ SDK | 미실측, SKIP — `TeamHarness.run`은 코디네이터 실행을 준비 (`src/team_harness/harness.py:131`) |
 | ⑦ 직접 codex exec / agy -p / claude -p | th 작업 생성(PATH shim) — 각 로그 49·50·51행, 가짜 실제 CLI와 설치 shim 사용 |
 | ⑧ 직접 연 대화형 codex/agy/claude 프로세스 자체 | 그대로(의도) — `src/team_harness/launch_shim.py:172`의 비대화 분기와 `:183`의 직접 exec; 내부 명령은 각 hook 적용 대상 (`design/decisions.md:929`, `:942`) |
-| ⑭ git merge/push | 격리 저장소의 merge와 로컬 bare 원격 push 각각 성공, 공통 사건 없음 — 그대로(빈칸), SKIP. merge 전용 hook 없음, push hook은 `.githooks/pre-push:1` |
+| ⑭ git merge/push | 전역 git hook에서 merge는 pre/post, push는 pre 사건을 기록한다. 저장소 hook은 연결하며 로컬 core.hooksPath는 전역 설정보다 우선한다. |
 
 ## hook 명령 형태별 결과
 
