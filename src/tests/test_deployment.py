@@ -101,6 +101,9 @@ def deployable_repository(repository: Path) -> Path:
 
     source = Path(__file__).resolve().parents[2]
     files = [
+        "githooks/pre-push",
+        "githooks/post-merge",
+        "githooks/record-event",
         "design/designs/operating_policy.md",
         "design/user_config/worker_suffix.md",
         "templates/journal_rule_block.md",

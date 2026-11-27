@@ -530,6 +530,62 @@ def sync_worktrees(root: Path, revision: str) -> list[dict[str, str]]:
     return results
 
 
+def _git_global_env(home: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    if Path(env.get("HOME", "")) != home:
+        env.pop("GIT_CONFIG_GLOBAL", None)
+        env.pop("XDG_CONFIG_HOME", None)
+    env["HOME"] = str(home)
+    return env
+
+
+def _git_global_target(home: Path, env: dict[str, str]) -> Path:
+    if env.get("GIT_CONFIG_GLOBAL"):
+        return Path(env["GIT_CONFIG_GLOBAL"])
+    config = home / ".gitconfig"
+    xdg = Path(env.get("XDG_CONFIG_HOME", str(home / ".config"))) / "git/config"
+    return xdg if not config.exists() and xdg.exists() else config
+
+
+def git_hook_status(home: Path) -> str:
+    result = subprocess.run(
+        ["git", "config", "--global", "--get-all", "core.hooksPath"],
+        env=_git_global_env(home),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    values = result.stdout.splitlines()
+    expected = str(home / ".team-harness/githooks")
+    if values and values != [expected]:
+        return f"blocked: existing core.hooksPath={', '.join(values)}"
+    return "installed" if values else "not installed"
+
+
+def install_git_hooks(root: Path, home: Path) -> str:
+    state = git_hook_status(home)
+    if state.startswith("blocked:"):
+        return state
+    target = home / ".team-harness/githooks"
+    for name in ("pre-push", "post-merge", "record-event"):
+        install_file(root / "githooks" / name, target / name, home)
+    source = target / ".source"
+    content = (str(root.resolve()) + "\n").encode()
+    if not source.is_file() or source.read_bytes() != content:
+        backup(source, home)
+        atomic_write(source, content, 0o600)
+    if state != "installed":
+        env = _git_global_env(home)
+        backup(_git_global_target(home, env), home)
+        subprocess.run(
+            ["git", "config", "--global", "core.hooksPath", str(target)],
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+    return "installed"
+
+
 def apply(root: Path = ROOT, home: Path | None = None) -> dict:
     home = home or Path.home()
     directory = home / ".team-harness"
@@ -595,12 +651,14 @@ def apply(root: Path = ROOT, home: Path | None = None) -> dict:
             atomic_write(bin_dir / "th", wrapper.encode(), 0o755)
         installed[str(bin_dir / "th")] = digest(bin_dir / "th")
         installed.update(install_hooks(root, home))
+        git_hooks = install_git_hooks(root, home)
         shim_enabled = (home / ".team-harness/shim/enabled").is_file()
         if shim_enabled:
             install_shim(root, home)
         result = {
             "schema": 1,
             "shim_installed": shim_enabled,
+            "git_hooks": git_hooks,
             "source": str(root),
             "revision": revision,
             "deployed_at": datetime.now().astimezone().isoformat(),
@@ -620,7 +678,11 @@ def status(home: Path | None = None) -> dict:
     home = home or Path.home()
     manifest = home / ".team-harness/deployment.json"
     if not manifest.exists():
-        return {"state": "not deployed", "shim": shim_status_display(ROOT, home)}
+        return {
+            "state": "not deployed",
+            "shim": shim_status_display(ROOT, home),
+            "git_hooks": git_hook_status(home),
+        }
     data = json.loads(manifest.read_text(encoding="utf-8"))
     drift = [
         name
@@ -636,6 +698,7 @@ def status(home: Path | None = None) -> dict:
     )
     source = Path(data["source"])
     source_dirty = bool(git(source, "diff", "--name-only", "HEAD").stdout)
+    data["git_hooks"] = git_hook_status(home)
     data["shim"] = shim_status_display(source, home)
     if (home / ".team-harness/shim/enabled").is_file() and shim_status(
         source, home

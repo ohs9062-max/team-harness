@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 
 from team_harness.exec_pipeline import ExecEvent
 from team_harness.exec_pipeline import run_post
@@ -62,12 +63,16 @@ def post(task: str, route: str, result: str) -> None:
             except (ValueError, OSError):
                 event.exit_code = None
         event.ended_at = datetime.now(UTC).isoformat()
-        event.output_paths = event.output_paths or [
-            str(
-                Path(task)
-                / (f"{event.tool}.log" if route == "th_launch" else "logs/job.log")
-            )
-        ]
+        event.output_paths = event.output_paths or (
+            []
+            if route == "git_hook"
+            else [
+                str(
+                    Path(task)
+                    / (f"{event.tool}.log" if route == "th_launch" else "logs/job.log")
+                )
+            ]
+        )
         event.result_paths = [
             str(Path(task) / name)
             for name in ("DONE", "FAILED", "exit_code")
@@ -85,6 +90,11 @@ def main() -> int:
     try:
         if len(sys.argv) >= 6 and sys.argv[1] == "pre":
             pre(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:])
+        elif len(sys.argv) >= 4 and sys.argv[1] == "git":
+            with tempfile.TemporaryDirectory(prefix="th-git-event-") as task:
+                pre(task, "git_hook", "git", ["git", *sys.argv[3:]])
+                if sys.argv[2] == "post":
+                    post(task, "git_hook", "0")
         elif len(sys.argv) == 5 and sys.argv[1] == "post":
             post(sys.argv[2], sys.argv[3], sys.argv[4])
         else:

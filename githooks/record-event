@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Shared by global and repository-local hooks. Recording is best effort.
+root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ -f "$(dirname -- "${BASH_SOURCE[0]}")/.source" ]]; then
+  IFS= read -r root < "$(dirname -- "${BASH_SOURCE[0]}")/.source"
+fi
+timeout 2s env -u TH_EXEC_ID -u TH_EXEC_EVENT_ID "$root/scripts/th-env.sh" -m team_harness.launch_pipeline git "$@" >/dev/null 2>&1 || true

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+hook_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+input=$(mktemp) || {
+  common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+  hook="$common/hooks/pre-push"
+  if [[ -x "$hook" && ! "$hook" -ef "$0" ]]; then "$hook" "$@"; exit $?; fi
+  exit 0
+}
+trap 'rm -f "$input"' EXIT
+cat > "$input"
+"$hook_dir/record-event" pre push "$@" "$(cat "$input")"
+common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+hook="$common/hooks/pre-push"
+if [[ -x "$hook" && "$hook" -ef "$0" ]]; then exit 0; fi
+if [[ -x "$hook" ]]; then "$hook" "$@" < "$input"; exit $?; fi
+exit 0

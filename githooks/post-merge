@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+hook_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+"$hook_dir/record-event" post merge "$@"
+common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+hook="$common/hooks/post-merge"
+if [[ -x "$hook" && "$hook" -ef "$0" ]]; then exit 0; fi
+if [[ -x "$hook" ]]; then "$hook" "$@"; exit $?; fi
+exit 0

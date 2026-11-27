@@ -2,6 +2,12 @@
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 hook_root=$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/.." && pwd)
+if input=$(mktemp); then
+  trap 'rm -f "$input"' EXIT
+  cat > "$input"
+  "$hook_root/githooks/record-event" pre push "$@" "$(cat "$input")" || true
+  exec < "$input"
+fi
 needs_canary=0
 needs_crosscheck=0
 revisions_to_check=()
