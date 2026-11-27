@@ -567,8 +567,9 @@ def install_git_hooks(root: Path, home: Path) -> str:
     if state.startswith("blocked:"):
         return state
     target = home / ".team-harness/githooks"
-    for name in ("pre-push", "post-merge", "record-event"):
-        install_file(root / "githooks" / name, target / name, home)
+    for source_hook in sorted((root / "githooks").iterdir()):
+        if source_hook.is_file():
+            install_file(source_hook, target / source_hook.name, home)
     source = target / ".source"
     content = (str(root.resolve()) + "\n").encode()
     if not source.is_file() or source.read_bytes() != content:

@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import pytest
+
 from team_harness.deployment import git_hook_status
 from team_harness.deployment import install_git_hooks
 
@@ -86,3 +88,42 @@ def test_git_hooks_chain_and_events(tmp_path: Path) -> None:
     git("commit", "-qm", "next")
     assert git("push", str(remote), branch, check=False).returncode == 1
     assert (home / "refs").read_text().startswith("refs/heads/")
+
+
+def test_standard_hooks_are_chained(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / ".gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    assert install_git_hooks(ROOT, home) == "installed"
+
+    def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args], cwd=repo, text=True, capture_output=True, check=check
+        )
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    hooks = repo / ".git/hooks"
+    pre = hooks / "pre-commit"
+    pre.write_text("#!/bin/sh\nexit 1\n")
+    pre.chmod(0o755)
+    assert git("commit", "--allow-empty", "-m", "blocked", check=False).returncode != 0
+    pre.unlink()
+    message = hooks / "commit-msg"
+    message.write_text('#!/bin/sh\ncat "$1" > "$HOME/message"\n')
+    message.chmod(0o755)
+    git("commit", "--allow-empty", "-m", "test message")
+    assert "test message" in (home / "message").read_text()
+    checkout = hooks / "post-checkout"
+    checkout.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/checkout"\n')
+    checkout.chmod(0o755)
+    head = git("rev-parse", "HEAD").stdout.strip()
+    git("checkout", "-qb", "new-branch")
+    assert (home / "checkout").read_text().splitlines() == [head, head, "1"]

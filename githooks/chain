@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+original=$1
+shift
+common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+hook="$common/hooks/$(basename -- "$original")"
+if [[ -x "$hook" && ! "$hook" -ef "$original" && ! "$hook" -ef "$0" ]]; then
+  exec "$hook" "$@"
+fi
+exit 0
