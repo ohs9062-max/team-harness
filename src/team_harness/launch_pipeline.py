@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from typing import Mapping
 
 from team_harness.exec_pipeline import ExecEvent
 from team_harness.exec_pipeline import run_post
@@ -22,8 +23,15 @@ def state_path(task: str, route: str) -> Path:
 
 
 def start_event(
-    task: str, route: str, tool: str, argv: list[str], cwd: str, depth: int = 0
+    task: str,
+    route: str,
+    tool: str,
+    argv: list[str],
+    cwd: str,
+    depth: int = 0,
+    env: Mapping[str, str] | None = None,
 ) -> ExecEvent:
+    actual_env = os.environ if env is None else env
     event = ExecEvent(
         task=task,
         route=route,
@@ -31,8 +39,9 @@ def start_event(
         argv=argv,
         cwd=cwd,
         depth=depth,
-        role=os.environ.get("TH_ROLE", ""),
-        session=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
+        role=actual_env.get("TH_ROLE", ""),
+        session=actual_env.get("CLAUDE_CODE_SESSION_ID", ""),
+        env=env,
     )
     run_pre(event)
     event.task = task

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from dataclasses import dataclass
 from dataclasses import field
+from dataclasses import fields
 from datetime import datetime
 from datetime import UTC
 import hashlib
@@ -13,6 +14,7 @@ import os
 from pathlib import Path
 import sqlite3
 from typing import Callable
+from typing import Mapping
 import uuid
 
 
@@ -38,9 +40,30 @@ class ExecEvent:
     message: str = ""
     warnings: list[str] = field(default_factory=list)
     context: dict = field(default_factory=dict)
+    env: Mapping[str, str] | None = field(default=None, repr=False, compare=False)
+
+    def record(self) -> dict:
+        return {
+            item.name: getattr(self, item.name)
+            for item in fields(self)
+            if item.name != "env"
+        }
+
+    def environment(self) -> Mapping[str, str]:
+        return os.environ if self.env is None else self.env
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), ensure_ascii=False)
+        return json.dumps(self.record(), ensure_ascii=False)
+
+
+def _watch_dir(event: ExecEvent) -> Path:
+    if event.env is None:
+        from team_harness.workspace_archive import watch_dir
+
+        return watch_dir()
+    env = event.environment()
+    home = Path(env["HOME"]) if env.get("HOME") else Path.home()
+    return Path(env.get("TH_WATCH_DIR", str(home / ".team-harness/watch")))
 
 
 @dataclass
@@ -67,8 +90,6 @@ def register_post(name: str, fn: Stage) -> None:
 def _run(
     event: ExecEvent, stages: list[tuple[str, Stage]], phase: str
 ) -> list[StageResult]:
-    from team_harness.workspace_archive import watch_dir
-
     results = []
     for name, fn in tuple(stages):
         try:
@@ -77,9 +98,9 @@ def _run(
             result = StageResult(name, 1, f"{type(exc).__name__}: {exc}")
         results.append(result)
         try:
-            wd = watch_dir()
+            wd = _watch_dir(event)
             wd.mkdir(parents=True, exist_ok=True)
-            data = asdict(event)
+            data = event.record()
             data["argv"] = []
             data["message"] = ""
             data["warnings"] = []
@@ -141,9 +162,8 @@ def _policy(event: ExecEvent) -> StageResult:
     from team_harness.agents.process_identity import capture_starttime
     from team_harness.launch_shim import _effort
     from team_harness.launch_shim import _option
-    from team_harness.workspace_archive import watch_dir
 
-    wd = watch_dir()
+    wd = _watch_dir(event)
     task = Path(event.task or event.cwd or os.getcwd()).resolve()
     cwd = Path(event.cwd or os.getcwd()).resolve()
     if event.route not in {"th_launch", "th_job_start"} and (cwd / "task.md").is_file():
@@ -169,7 +189,7 @@ def _policy(event: ExecEvent) -> StageResult:
             rows, task, resource_slots.worker_family(event.tool), wd
         )
         violations = launch_policy.check(
-            task, event.tool, model, effort, wd, active_workers=workers
+            task, event.tool, model, effort, wd, event.env, active_workers=workers
         )
         owner_pid = event.pid if event.pid is not None else os.getpid()
         if event.route != "spawner":
@@ -181,17 +201,18 @@ def _policy(event: ExecEvent) -> StageResult:
                 "bound": False,
             }
     event.context["policy"] = [v._asdict() for v in violations]
-    event.context["policy_warnings"] = launch_policy.check_warnings(event.tool)
+    event.context["policy_warnings"] = launch_policy.check_warnings(
+        event.tool, event.env
+    )
     return StageResult("execution_policy", 0)
 
 
 def _quota(event: ExecEvent) -> StageResult:
     from team_harness.quota_lock import active
-    from team_harness.workspace_archive import watch_dir
 
-    event.context["quota_lock"] = os.environ.get(
+    event.context["quota_lock"] = event.environment().get(
         "TH_IGNORE_QUOTA_LOCK"
-    ) != "1" and active(watch_dir() / f"quota_lock.{event.tool}")
+    ) != "1" and active(_watch_dir(event) / f"quota_lock.{event.tool}")
     return StageResult("quota_lock", 0)
 
 
@@ -216,11 +237,10 @@ def _brief(event: ExecEvent) -> StageResult:
 
 
 def _repeat(event: ExecEvent) -> StageResult:
-    from team_harness.workspace_archive import watch_dir
-
     ctx = event.context
-    wd = watch_dir()
-    max_depth = int(os.environ.get("TH_SHIM_MAX_DEPTH", "4"))
+    wd = _watch_dir(event)
+    env = event.environment()
+    max_depth = int(env.get("TH_SHIM_MAX_DEPTH", "4"))
     verdicts = {
         "policy": ctx.get("policy", []),
         "warnings": ctx.get("policy_warnings", []),
@@ -235,7 +255,7 @@ def _repeat(event: ExecEvent) -> StageResult:
         db.execute(
             "CREATE TABLE IF NOT EXISTS shim_decisions(at TEXT, pid INTEGER, session_id TEXT, workspace TEXT, worker_task TEXT, tool TEXT, model TEXT, effort TEXT, depth INTEGER, verdicts_json TEXT, would_block INTEGER, mode TEXT)"
         )
-        workspace = os.environ.get("TH_WORKSPACE") or event.cwd
+        workspace = env.get("TH_WORKSPACE") or event.cwd
         since = datetime.fromtimestamp(
             datetime.now(UTC).timestamp() - 86400, UTC
         ).isoformat()
@@ -284,14 +304,11 @@ def _repeat(event: ExecEvent) -> StageResult:
             (
                 datetime.now(UTC).isoformat(),
                 event.pid if event.pid is not None else os.getpid(),
-                os.environ.get("CLAUDE_CODE_SESSION_ID"),
+                env.get("CLAUDE_CODE_SESSION_ID"),
                 workspace,
                 str(task)
                 if (task / "task.md").is_file()
-                else (
-                    os.environ.get("TH_WORKER_OUTPUT_DIR")
-                    or os.environ.get("TH_JOB_TASK")
-                ),
+                else (env.get("TH_WORKER_OUTPUT_DIR") or env.get("TH_JOB_TASK")),
                 event.tool,
                 ctx.get("model", ""),
                 ctx.get("effort", ""),

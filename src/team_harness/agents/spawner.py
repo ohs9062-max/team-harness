@@ -217,6 +217,7 @@ async def spawn(
                 command,
                 str(cwd),
                 depth if depth is not None else 0,
+                merged_env,
             )
         except Exception:  # noqa: BLE001
             pass  # Observation must never prevent the worker from starting.
