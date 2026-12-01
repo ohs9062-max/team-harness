@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import shutil
 import uuid
 
 from team_harness import launch_pipeline
@@ -21,6 +22,43 @@ from team_harness.coordinator_zone import WORKER_PROMPT_HEADER
 from team_harness.resource_slots import bind as bind_slot
 from team_harness.resource_slots import release as release_slot
 from team_harness.resource_slots import reserve as reserve_slot
+
+
+def _skip_path_shim(command: list[str], env: dict[str, str], cwd: Path) -> list[str]:
+    """Resolve our shell shim once; the spawned CLI must not inherit suppression."""
+    if Path(command[0]).name not in {"codex", "claude", "agy"}:
+        return command
+    path = os.pathsep.join(
+        str((cwd / (directory or ".")).resolve())
+        for directory in env.get("PATH", os.defpath).split(os.pathsep)
+    )
+    target = (
+        command[0]
+        if os.path.isabs(command[0]) or "/" not in command[0]
+        else str(cwd / command[0])
+    )
+    executable = shutil.which(target, path=path)
+    if executable is None:
+        return command
+    shim = Path(executable).resolve()
+    try:
+        with shim.open("rb") as stream:
+            header = stream.read(100)
+        if not header.startswith(
+            b"#!/bin/sh\n# Resolve the installed symlink and find the real executable"
+        ):
+            return command
+    except OSError:
+        return command
+    for directory in path.split(os.pathsep):
+        candidate = Path(directory or ".") / shim.name
+        if (
+            candidate.resolve() != shim
+            and candidate.is_file()
+            and os.access(candidate, os.X_OK)
+        ):
+            return [str(candidate.absolute()), *command[1:]]
+    return command
 
 
 @dataclass(frozen=True)
@@ -143,9 +181,6 @@ async def spawn(
         # an arbitrary child worker's. Agent tools explicitly inject a newly
         # derived value only for ``type=harness`` descendants.
         merged_env.pop(INHERITED_CALLER_CONTEXT_ENV, None)
-    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID"):
-        if os.environ.get(key):
-            merged_env[key] = os.environ[key]
 
     request = asyncio.create_task(
         asyncio.to_thread(
@@ -183,13 +218,22 @@ async def spawn(
                     command,
                     str(cwd),
                 )
-                merged_env["TH_EXEC_ID"] = event.event_id
             except Exception:  # noqa: BLE001
                 pass  # Observation must never prevent the worker from starting.
-        if merged_env.get("TH_EXEC_ID") or merged_env.get("TH_EXEC_EVENT_ID"):
-            # Older deployed shims also run an observation-only pipeline for
-            # workers and do not recognize TH_EXEC_ID themselves.
-            merged_env["TH_SHIM"] = "0"
+        # The parent's event describes this launch only, not commands run by
+        # the worker. Bypass our shell shim for this one already-observed CLI.
+        already_observed = event is not None or any(
+            env.get(key)
+            for env in (os.environ, merged_env)
+            for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID")
+        )
+        for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID"):
+            merged_env.pop(key, None)
+        if already_observed:
+            try:
+                command = _skip_path_shim(command, merged_env, cwd)
+            except OSError:
+                pass  # Observation must never prevent the worker from starting.
         # The worker is the process-group leader and writes its streams
         # directly to the caller-owned log files. Descendants inherit both the
         # group and file descriptors, preserving crash-recovery visibility.

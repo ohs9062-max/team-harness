@@ -705,7 +705,9 @@ async def test_sdk_worker_and_shell_admission_share_a_limit(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_spawn_pipeline_records_exit_and_propagates_marker(tmp_path, monkeypatch):
+async def test_spawn_pipeline_records_exit_without_propagating_marker(
+    tmp_path, monkeypatch
+):
     import json
 
     watch = tmp_path / "watch"
@@ -739,7 +741,8 @@ async def test_spawn_pipeline_records_exit_and_propagates_marker(tmp_path, monke
         )
         if any(r["phase"] == "post" for r in rows):
             break
-    assert {r["event"]["event_id"] for r in rows} == {(tmp_path / "marker").read_text()}
+    assert (tmp_path / "marker").read_text() == ""
+    assert len({r["event"]["event_id"] for r in rows}) == 1
     assert {r["event"]["route"] for r in rows} == {"spawner"}
     assert [r["event"]["exit_code"] for r in rows if r["phase"] == "post"] == [7]
 
@@ -765,5 +768,5 @@ async def test_spawn_inherited_event_does_not_duplicate(tmp_path, monkeypatch):
     )
     assert await result.proc.wait() == 7
     await asyncio.sleep(0.1)
-    assert (tmp_path / "marker").read_text() == "outer"
+    assert (tmp_path / "marker").read_text() == ""
     assert not (tmp_path / "watch" / "exec_pipeline.jsonl").exists()
