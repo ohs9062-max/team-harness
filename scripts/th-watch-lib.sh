@@ -45,7 +45,9 @@ watch_task_signature() {
 watch_task_settled() {
   local task=$1 cutoff=${2:-} marker file pid terminal
   if [[ -f $task/.th_job_detached ]] && grep -q '"ended_at": ""' "$task/.th_job_exec_event" 2>/dev/null; then return 1; fi
-  if [[ -f $task/FAILED ]]; then
+  if [[ -f $task/.th_job_only && ! -e $task/worker.pid ]]; then
+    terminal=""
+  elif [[ -f $task/FAILED ]]; then
     terminal=failed
   elif [[ -f $task/DONE ]]; then
     terminal=done
@@ -588,6 +590,14 @@ inspect_task_event() {
       [[ -f $task/.th_job_detached && $(cat "$task/job.pid" 2>/dev/null) == "$current_job_pid" ]] || exit 0
       timeout 2s "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/th-env.sh" -m team_harness.launch_pipeline post "$task" th_job_start unknown >/dev/null 2>&1 || true
     ) 201>&- </dev/null >/dev/null 2>&1 &
+  fi
+  # A directly registered job has no worker handoff.  Wait for the post
+  # above to finish before settling, and never route it through worker policy.
+  if [[ -f $task/.th_job_only && ! -e $task/worker.pid ]]; then
+    if [[ $marker_prefix == .th_daemon && $distinct_job_alive != 1 && -s $task/.th_job_exec_event ]] && ! grep -q '"ended_at": ""' "$task/.th_job_exec_event"; then
+      watch_task_signature "$task" > "$marker.settled"
+    fi
+    return 0
   fi
   if (( current_worker_alive )) || [[ $distinct_job_alive == 1 ]]; then
     rm -f "$marker".handoff_wait.*

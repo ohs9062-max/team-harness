@@ -55,7 +55,12 @@ for ((i=0; i<100; i++)); do
     if mkdir -p -- "$watch_dir"; then
       (
         flock -x 200 || exit 1
-        grep -qxF -- "$task" "$watch_dir/tasks.txt" 2>/dev/null || printf '%s\n' "$task" >> "$watch_dir/tasks.txt"
+        if ! grep -qxF -- "$task" "$watch_dir/tasks.txt" 2>/dev/null; then
+          if [[ ${TH_ROLE:-} != worker && ! -e $task/worker.pid ]]; then
+            : > "$task/.th_job_only"
+          fi
+          printf '%s\n' "$task" >> "$watch_dir/tasks.txt"
+        fi
       ) 200>"$watch_dir/tasks.lock" || true
     fi
     cat "$task/job.pid"; exit 0

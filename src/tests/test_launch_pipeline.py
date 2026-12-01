@@ -183,6 +183,7 @@ def test_launch_records_completion(tmp_path: Path) -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+    assert not (task / ".th_job_only").exists()
     daemon_env = dict(env, TH_ONCE="1", TH_JEV_WATCH="off")
     for _ in range(2):
         subprocess.run(
@@ -219,6 +220,7 @@ def test_detached_job_watch_posts_once(
         TH_ONCE="1",
         TH_JEV_WATCH="off",
         TEAM_HARNESS_JEV="0",
+        TH_HANDOFF_STALL_MIN="0",
     )
     for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE", "TH_WORKER_OUTPUT_DIR"):
         env.pop(key, None)
@@ -232,6 +234,7 @@ def test_detached_job_watch_posts_once(
         check=True,
     )
     assert (watch / "tasks.txt").read_text().splitlines().count(str(task)) == 1
+    assert (task / ".th_job_only").is_file()
     event = json.loads((task / ".th_job_exec_event").read_text())
     if with_file:
         (task / "exit_code").write_text("42\n")
@@ -256,9 +259,64 @@ def test_detached_job_watch_posts_once(
     ]
     assert {row["phase"] for row in rows} == {"pre", "post"}
     assert sum(row["phase"] == "post" for row in rows) == 1
+    events = (
+        (watch / "events.log").read_text() if (watch / "events.log").exists() else ""
+    )
+    assert all(word not in events for word in ("워커 중단", "자동 재시도", "자동 계속"))
+    assert (task / ".th_daemon.settled").is_file()
+    subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1"; watch_task_settled "$2"',
+            "_",
+            str(ROOT / "scripts/th-watch-lib.sh"),
+            str(task),
+        ],
+        env=env,
+        check=True,
+    )
     print(
         f"detached exit={exit_value} file={with_file} ended_at={event_after['ended_at']} exit_code={event_after['exit_code']} phases=pre,post"
     )
+
+
+def test_registered_worker_job_keeps_handoff_policy(tmp_path: Path) -> None:
+    task, watch = tmp_path / "task", tmp_path / "watch"
+    task.mkdir()
+    watch.mkdir()
+    (watch / "tasks.txt").write_text(f"{task}\n")
+    (task / "worker.pid").write_text("99999999\n")
+    env = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        TH_WATCH_DIR=str(watch),
+        TH_ONCE="1",
+        TH_NO_DAEMON="1",
+        TH_JEV_WATCH="off",
+        TEAM_HARNESS_JEV="0",
+        TH_HANDOFF_STALL_MIN="0",
+    )
+    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE", "TH_WORKER_OUTPUT_DIR"):
+        env.pop(key, None)
+    subprocess.run(
+        [str(ROOT / "scripts/th-job-start.sh"), str(task), "--", "sh", "-c", "exit 0"],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
+    assert not (task / ".th_job_only").exists()
+    for _ in range(2):
+        subprocess.run(
+            [str(ROOT / "scripts/th-watchd.sh")],
+            env=env,
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            timeout=20,
+        )
+    assert "워커 중단(인계 없음)" in (watch / "events.log").read_text()
 
 
 def test_detached_watch_does_not_post_while_running(tmp_path: Path) -> None:
