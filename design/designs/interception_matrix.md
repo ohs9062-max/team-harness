@@ -5,7 +5,7 @@
 | 실행 주체·경로 | 판정과 근거 |
 |---|---|
 | ① th-launch 워커 codex/agy/claude | codex 가짜 CLI 호출과 DONE 확인, 공통 사건 없음 — 그대로(빈칸), SKIP; agy/claude 미실측. 직접 실행은 `scripts/th-launch.sh:380` |
-| ② th-job-start | 직접·--wait 각각 job.pid와 exit_code=7 확인, 공통 사건 없음 — 그대로(빈칸), SKIP (`scripts/th-job-start.sh:19`) |
+| ② th-job-start | `--wait`는 종료 코드를 직접 post. 분리 job은 watchd가 종료를 관찰해 post 1회; exit_code 파일이 없으면 unknown (`scripts/th-watch-lib.sh`). `scripts/th-intercept-check.sh`에서 직접 실행을 확인한다. |
 | ③ watchd 재시도·자동 계속 | 테스트로 확인: `test_rollover_is_excluded_from_retry_count`, `test_continue_relaunch_uses_rollover_accounting` 통과. 실제 재시도 미실측, SKIP. 재시도는 `scripts/th-watch-lib.sh:464`, 자동 계속은 `src/team_harness/worker_relaunch.py:55` |
 | ④ th run/repl | 미실측, SKIP — run은 코디네이터 API, repl은 대화형 진입점 (`src/team_harness/cli.py:332`, `:393`) |
 | ⑤ protocol A/B/C | 미실측, SKIP — MODE C 역할 실행기 (`src/team_harness/protocol/mode_c.py:165`) |
