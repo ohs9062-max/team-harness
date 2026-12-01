@@ -424,3 +424,34 @@ def test_failed_job_start_does_not_prevent_settlement(tmp_path: Path) -> None:
         check=True,
         env=env,
     )
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("결과: 0\nnext\n", 0),
+        ("결과: 1\n", 1),
+        ("결과: 2\n", 2),
+        ("결과: 3\n", None),
+        ("결과: 0 extra\n", None),
+        ("\n결과: 0\n", None),
+    ],
+)
+def test_launch_report_result_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str, expected: int | None
+) -> None:
+    from team_harness import launch_pipeline
+
+    monkeypatch.setattr(launch_pipeline, "run_pre", lambda event: None)
+    monkeypatch.setattr(launch_pipeline, "run_post", lambda event: None)
+    monkeypatch.delenv("TH_EXEC_ID", raising=False)
+    monkeypatch.delenv("TH_EXEC_EVENT_ID", raising=False)
+    launch_pipeline.pre(str(tmp_path), "th_launch", "codex", ["codex"])
+    report = tmp_path / "REPORT.md"
+    report.write_text(content)
+    (tmp_path / "exit_code").write_text("7")
+    launch_pipeline.post(str(tmp_path), "th_launch", "완료")
+    event = json.loads((tmp_path / ".th_exec_event").read_text())
+    assert event["result_code"] == expected
+    assert event["exit_code"] is None
+    assert str(report) in event["result_paths"]

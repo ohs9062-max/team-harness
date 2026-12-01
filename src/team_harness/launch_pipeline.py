@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from typing import Mapping
@@ -96,11 +97,23 @@ def post(task: str, route: str, result: str) -> None:
                 started_at = datetime.fromisoformat(event.started_at).timestamp()
                 event.exit_code = (
                     int(exit_file.read_text().strip())
-                    if exit_file.stat().st_mtime > started_at
+                    if route != "th_launch" and exit_file.stat().st_mtime > started_at
                     else None
                 )
             except (ValueError, OSError):
                 event.exit_code = None
+        if route == "th_launch":
+            try:
+                report = Path(task) / "REPORT.md"
+                started_at = datetime.fromisoformat(event.started_at).timestamp()
+                if report.stat().st_mtime > started_at:
+                    with report.open(encoding="utf-8") as report_file:
+                        match = re.fullmatch(
+                            r"결과: ([012])\r?\n?", report_file.readline()
+                        )
+                    event.result_code = int(match.group(1)) if match else None
+            except (OSError, UnicodeError, ValueError):
+                event.result_code = None
         event.ended_at = datetime.now(UTC).isoformat()
         event.output_paths = event.output_paths or (
             []
@@ -114,7 +127,7 @@ def post(task: str, route: str, result: str) -> None:
         )
         event.result_paths = [
             str(Path(task) / name)
-            for name in ("DONE", "FAILED", "exit_code")
+            for name in ("DONE", "FAILED", "exit_code", "REPORT.md")
             if (Path(task) / name).exists()
         ]
         # Persist the claim while locked so repeated notifications do not post twice.

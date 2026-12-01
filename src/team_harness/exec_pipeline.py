@@ -31,6 +31,7 @@ class ExecEvent:
     pid: int | None = None
     process_start: str = ""
     exit_code: int | None = None
+    result_code: int | None = None
     output_paths: list[str] = field(default_factory=list)
     result_paths: list[str] = field(default_factory=list)
     event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
