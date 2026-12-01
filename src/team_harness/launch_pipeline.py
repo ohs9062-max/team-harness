@@ -59,7 +59,13 @@ def post(task: str, route: str, result: str) -> None:
             event.exit_code = int(result)
         except ValueError:
             try:
-                event.exit_code = int((Path(task) / "exit_code").read_text().strip())
+                exit_file = Path(task) / "exit_code"
+                started_at = datetime.fromisoformat(event.started_at).timestamp()
+                event.exit_code = (
+                    int(exit_file.read_text().strip())
+                    if exit_file.stat().st_mtime > started_at
+                    else None
+                )
             except (ValueError, OSError):
                 event.exit_code = None
         event.ended_at = datetime.now(UTC).isoformat()

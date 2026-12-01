@@ -14,7 +14,6 @@ with tempfile.TemporaryDirectory(prefix='th-intercept-job-') as tmp:
     for key in ('TH_EXEC_ID', 'TH_EXEC_EVENT_ID', 'TH_ROLE', 'TH_WORKSPACE', 'TH_WORKER_OUTPUT_DIR', 'PYTHONPATH'):
         env.pop(key, None)
     env.update(HOME=tmp, TH_WATCH_DIR=str(watch), TH_NO_DAEMON='1', TH_ONCE='1', TH_JEV_WATCH='off', TEAM_HARNESS_JEV='0')
-    (watch / 'tasks.txt').write_text(str(task) + '\n')
     subprocess.run([str(root / 'scripts/th-job-start.sh'), str(task), '--', 'sh', '-c', 'sleep 1; exit 7'], cwd=tmp, env=env, check=True, capture_output=True)
     time.sleep(2)
     subprocess.run([str(root / 'scripts/th-watchd.sh')], cwd=tmp, env=env, check=True, capture_output=True)

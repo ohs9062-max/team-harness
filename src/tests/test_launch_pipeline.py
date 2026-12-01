@@ -222,7 +222,6 @@ def test_detached_job_watch_posts_once(
     )
     for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE", "TH_WORKER_OUTPUT_DIR"):
         env.pop(key, None)
-    (watch / "tasks.txt").write_text(f"{task}\n")
     code = "sleep 2; exit " + str(exit_value or 0)
     proc = subprocess.run(
         [str(ROOT / "scripts/th-job-start.sh"), str(task), "--", "sh", "-c", code],
@@ -232,6 +231,7 @@ def test_detached_job_watch_posts_once(
         text=True,
         check=True,
     )
+    assert (watch / "tasks.txt").read_text().splitlines().count(str(task)) == 1
     event = json.loads((task / ".th_job_exec_event").read_text())
     if with_file:
         (task / "exit_code").write_text("42\n")
@@ -306,3 +306,63 @@ def test_detached_watch_does_not_post_while_running(tmp_path: Path) -> None:
         assert not json.loads((task / ".th_job_exec_event").read_text())["ended_at"]
     finally:
         os.killpg(pid, signal.SIGTERM)
+
+
+def test_post_ignores_exit_file_older_than_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from team_harness import launch_pipeline
+
+    monkeypatch.setattr(launch_pipeline, "run_pre", lambda event: None)
+    monkeypatch.setattr(launch_pipeline, "run_post", lambda event: None)
+    monkeypatch.delenv("TH_EXEC_ID", raising=False)
+    monkeypatch.delenv("TH_EXEC_EVENT_ID", raising=False)
+    exit_file = tmp_path / "exit_code"
+    exit_file.write_text("0")
+    os.utime(exit_file, (1, 1))
+    launch_pipeline.pre(str(tmp_path), "th_job_start", "sh", ["sh"])
+    launch_pipeline.post(str(tmp_path), "th_job_start", "unknown")
+    event = json.loads((tmp_path / ".th_job_exec_event").read_text())
+    assert event["exit_code"] is None
+
+
+def test_failed_job_start_does_not_prevent_settlement(tmp_path: Path) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    setsid = fake_bin / "setsid"
+    setsid.write_text("#!/bin/sh\nexit 1\n")
+    setsid.chmod(0o755)
+    env = dict(os.environ, HOME=str(tmp_path), TH_WATCH_DIR=str(tmp_path / "watch"))
+    env["PATH"] = f"{fake_bin}:{env['PATH']}"
+    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE"):
+        env.pop(key, None)
+    proc = subprocess.run(
+        [str(ROOT / "scripts/th-job-start.sh"), str(task), "--", "true"],
+        env=env,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    assert proc.returncode != 0
+    for name in (
+        "DONE",
+        ".th_daemon.done",
+        ".th_digest.done",
+        "VERIFY_NONE",
+        ".th_daemon.settled",
+    ):
+        (task / name).touch()
+    subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1"; watch_task_settled "$2"',
+            "_",
+            str(ROOT / "scripts/th-watch-lib.sh"),
+            str(task),
+        ],
+        check=True,
+        env=env,
+    )

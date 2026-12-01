@@ -962,7 +962,7 @@ Claude와 agy 변환 명령은 호출마다 고유한 환경 변수 할당으로
 
 | th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| pre | 워커 완료·실패 및 분리 job 종료 시 post | P7b | P7b | P7b | 기존 유지 | 기존 사건 표시로 중복 방지 | 기존 사건 표시로 중복 방지 | 기존 사건 표시로 중복 방지 | P7c | 셸에서 직접 호출한 분리 job은 watchd가 post; `--wait`는 직접 post |
+| pre | 워커 완료·실패 및 분리 job 종료 시 post | P7b | P7b | P7b | 기존 유지 | 기존 사건 표시로 중복 방지 | 기존 사건 표시로 중복 방지 | 기존 사건 표시로 중복 방지 | P7c | 셸에서 직접 호출한 분리 job은 감시 등록을 시도하고 등록 시 watchd가 post; `--wait`는 직접 post |
 
 
 ## TH-D62. Git merge와 push를 공통 실행 사건으로 기록한다
