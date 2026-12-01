@@ -86,5 +86,5 @@ def test_status_orphan_and_valid(tmp_path: Path) -> None:
         check=True,
     )
     assert "고아 알림 기록 1건(삭제된 경로)" in result.stdout
-    assert f"{owner} 세션 test-ses waiter 없음" in result.stdout
+    assert "⚠ 알림 미수신:" not in result.stdout
     assert str(tmp_path / "gone") not in result.stdout

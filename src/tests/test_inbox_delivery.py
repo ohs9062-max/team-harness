@@ -216,7 +216,7 @@ def test_missing_session_waiter_alert_is_immediate(tmp_path: Path) -> None:
     _run("bash", str(SCRIPTS / "th-watchd.sh"), env=env)
     assert "[inbox 미수신]" in (watch / "events.log").read_text()
     result = _run("bash", str(SCRIPTS / "th-status.sh"), env=env)
-    assert f"{owner} 세션 abcdefgh waiter 없음" in result.stdout
+    assert "⚠ 알림 미수신:" not in result.stdout
 
 
 def test_legacy_cursor_and_peek_ack(tmp_path: Path) -> None:

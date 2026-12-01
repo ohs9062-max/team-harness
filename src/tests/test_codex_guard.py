@@ -155,5 +155,15 @@ def test_unread_session_labels(tmp_path: Path) -> None:
         check=True,
     )
     assert f"ℹ Codex 창 확인 필요: {owner} 1건" in result.stdout
-    assert "⚠ 알림 미수신:" in result.stdout
-    assert "세션 two waiter 없음" in result.stdout
+    assert "⚠ 알림 미수신:" not in result.stdout
+    assert "세션 two waiter 없음" not in result.stdout
+    watched = subprocess.run(
+        ["timeout", "2", "bash", str(GUARD.parents[1] / "th-status.sh"), "-w"],
+        env={**os.environ, "TH_WATCH_DIR": str(watch), "TERM": "xterm"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert watched.returncode == 124
+    assert f"ℹ Codex 창 확인 필요: {owner} 1건" in watched.stdout
+    assert "⚠ 알림 미수신:" not in watched.stdout

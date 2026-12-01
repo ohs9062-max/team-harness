@@ -59,6 +59,7 @@
 
 | # | 내용 | 근거 | 상태 |
 |---|---|---|---|
+| K45 | git hook 경로가 세션 경로로 알림에 기록되어 waiter 없는 미확인 사건이 누적될 수 있음 | `launch_pipeline.py:134-136`, `exec_pipeline.py:340-346`, `observed_verify.py:23-28`, `observation_events.py:83-103`, `status.py:610-645` | 알려진 한계 — 라우팅 유지, ths의 미수신 줄만 숨김 |
 | K31 | 부분 설치 시 명령 미실행 | `_outputs/p2_review_20261127/sol/REPORT.md #1` | 알려진 한계, 후속 |
 | K32 | PID에 보낸 INT/QUIT 무시 | `_outputs/p2_review_20261127/sol/REPORT.md #2` | 알려진 한계, 후속 |
 | K33 | 잠금 무제한 대기 | `_outputs/p2_review_20261127/sol/REPORT.md #3; carbon/REPORT.md #2` | 알려진 한계, 후속 |
