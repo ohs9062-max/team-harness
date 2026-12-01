@@ -69,6 +69,7 @@
 | K38 | FD/SIGPIPE 상속 변경 | `_outputs/p2_review_20261127/sol/REPORT.md #4` | 알려진 한계, 후속 |
 | K39 | 원본 task 검수 인계 단절 | `_outputs/p2_review_20261127/sol/REPORT.md #7` | 알려진 한계, 후속 |
 | K40 | Claude hook과 실행기 분열 | `_outputs/p2_review_20261127/sol/REPORT.md #9; carbon/REPORT.md` | 알려진 한계, 후속 |
+| K42 | 채택 알림이 UNAVAILABLE의 FAIL·반례·판정 없음을 숨김; 최상위 `.auto_continue.lock`이 원본 증거 변경 유발 (R10·R12, K6 관련) | `_outputs/k38_adopt_notice_20261201/before.log` | 알림에 실제 VERDICT·반례와 UNAVAILABLE 사유 병기; 잠금만 추가 제외, 로그 감시, 채택 게이트 유지 |
 | K41 | agy 구식 기본 모델로 워커와 검증자 실행 실패 | K37 agy model 작업 | 공유 기본값 Gemini 4 Carbon (High)로 교체 |
 | K30 | 독립 검증자가 STATUS를 대상 worktree(cwd)에 써서 adopt 증거 해시가 바뀌고 종합이 '채택 보류'가 됨(crosscheck adopt_snapshot은 최상위 STATUS만 휘발 취급) | `_outputs/p2_shim_executor_20261126/.th_adopt/CROSSCHECK.md` | 미해결 — 후속 단위 |
 | K29 | `verify_result.json`을 처음부터 못 읽으면(깨진 JSON) 검수 알림이 아예 나가지 않음(`th-watchd.sh:236-237`, main부터 있던 동작) | `_outputs/a06_verify_fail_reason_20261126_v1/.th_adopt/terra/VERDICT.md` | 알려진 한계, 후속 |

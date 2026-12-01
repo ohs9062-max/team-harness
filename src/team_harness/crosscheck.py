@@ -212,6 +212,7 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
         "digest.md",
         "verify_result.json",
         "verify_result.txt",
+        ".auto_continue.lock",
     }
     if path.is_file():
         return {".": adopt_digest(path)}
@@ -236,10 +237,7 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
                 result[str(p.relative_to(path))] = "symlink:" + os.readlink(p)
                 continue
             if p.parent == task and (
-                name in volatile
-                or name.startswith(".th_")
-                or name.endswith(".pid")
-                or name.endswith(".log")
+                name in volatile or name.startswith(".th_") or name.endswith(".pid")
             ):
                 continue
             mode = os.lstat(p).st_mode
@@ -705,6 +703,27 @@ def alive(path: Path) -> bool:
         return False
 
 
+def read_verdict(own: Path, *, adopted: bool = True) -> tuple[str, str] | None:
+    """Read the recorded judgment without granting it evidence validity."""
+    try:
+        lines = (own / "VERDICT.md").read_text(encoding="utf-8").splitlines()
+        last = next(line for line in reversed(lines) if line.strip())
+        match = re.fullmatch(r"VERDICT: (PASS|FAIL|INSUFFICIENT_EVIDENCE)", last)
+        if adopted and (
+            len(lines) > 40
+            or len(lines) < 2
+            or not re.fullmatch(r"반례: \S.*", lines[-2])
+            or lines[-1] != last
+        ):
+            return None
+        if match:
+            counter = lines[-2].removeprefix("반례: ").strip() if adopted else ""
+            return match.group(1), counter
+    except (OSError, UnicodeError, StopIteration):
+        pass
+    return None
+
+
 def evaluate(folder: Path, data: dict) -> tuple[dict[str, tuple[str, str]], bool]:
     common = []
     adopted = data.get("mode") == "adopt"
@@ -776,24 +795,10 @@ def evaluate(folder: Path, data: dict) -> tuple[dict[str, tuple[str, str]], bool
             results[name] = ("RUNNING", "실행 중")
             pending = True
         else:
-            try:
-                lines = (own / "VERDICT.md").read_text(encoding="utf-8").splitlines()
-                last = next(line for line in reversed(lines) if line.strip())
-                match = re.fullmatch(
-                    r"VERDICT: (PASS|FAIL|INSUFFICIENT_EVIDENCE)", last
-                )
-                if adopted and (
-                    len(lines) > 40
-                    or len(lines) < 2
-                    or not re.fullmatch(r"반례: \S.*", lines[-2])
-                    or lines[-1] != last
-                ):
-                    match = None
-            except (OSError, StopIteration):
-                match = None
+            observed = read_verdict(own, adopted=adopted)
             results[name] = (
-                (match.group(1), "완료")
-                if match
+                (observed[0], "완료")
+                if observed
                 else ("UNAVAILABLE", "마지막 판정 줄이 유효하지 않음")
             )
     return results, pending
@@ -869,33 +874,39 @@ def notification(folder: Path) -> int:
     rc, results, data = verdict(folder)
     if rc == 3:
         return 3
+    observed = {name: read_verdict(folder / name) for name in results}
     label = (
         "PASS"
         if rc == 0
         else "FAIL"
-        if any(v[0] == "FAIL" for v in results.values())
+        if any(v and v[0] == "FAIL" for v in observed.values())
         else "보류"
     )
-    failures = [
-        folder / name / "LAUNCH_FAILED"
-        for name in data["names"]
-        if (folder / name / "LAUNCH_FAILED").is_file()
-    ]
-    if failures:
-        print(
-            f"채택 검증 보류 — 검증 워커 시작 실패: {launch_failure_reason(failures[0])}"
-        )
-        return 0
+    details = []
     counterexamples = []
-    for name, (result, _) in results.items():
+    for name, (result, reason) in results.items():
+        recorded = observed[name]
+        if recorded is None:
+            detail = f"{name}: 검증 실패(판정 없음): {reason}; VERDICT.md 없음 또는 형식 오류"
+        else:
+            judgment, counter = recorded
+            detail = f"{name}: VERDICT: {judgment}; 반례: {counter[:300]}"
+            if counter != "없음":
+                counterexamples.append(counter)
         if result == "UNAVAILABLE":
-            continue
-        lines = (folder / name / "VERDICT.md").read_text(encoding="utf-8").splitlines()
-        value = lines[-2].removeprefix("반례: ").strip()
-        if value != "없음":
-            counterexamples.append(value)
-    counter = " / ".join(counterexamples) or "없음"
-    print(f"채택 검증 {label} — {data['claim'][:40]} — 반례: {counter[:300]}")
+            detail += f"; UNAVAILABLE — {reason}"
+        failure = folder / name / "LAUNCH_FAILED"
+        if failure.is_file():
+            detail += f"; 검증 워커 시작 실패: {launch_failure_reason(failure)}"
+        details.append(detail)
+    # Absence of a readable verdict cannot establish absence of counterexamples.
+    counter = " / ".join(counterexamples) or (
+        "없음" if all(observed.values()) else "판정 없음"
+    )
+    print(
+        f"채택 검증 {label} — {data['claim'][:40]} — 반례: {counter[:300]}"
+        f" — {' / '.join(details)}"
+    )
     return 0
 
 
