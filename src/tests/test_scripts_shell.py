@@ -3703,3 +3703,72 @@ def test_obsolete_agy_model_absent_from_production_code():
         if path.suffix in {".md", ".rst", ".txt"} or not path.is_file():
             continue
         assert obsolete not in path.read_bytes().decode("utf-8", errors="ignore"), name
+
+
+@pytest.mark.parametrize(
+    ("model", "override", "fail_lookup", "expected", "rc"),
+    [
+        ("explicit-model", "override-model", True, "explicit-model", 0),
+        ("explicit-model", None, True, "explicit-model", 0),
+        ("default", "override-model", True, "override-model", 0),
+        ("default", None, False, None, 0),
+        ("default", None, True, None, 2),
+    ],
+)
+def test_agy_model_lazy_lookup(
+    test_env: dict,
+    model: str,
+    override: str | None,
+    fail_lookup: bool,
+    expected: str | None,
+    rc: int,
+) -> None:
+    from team_harness.agent_models import AGY_DEFAULT_MODEL
+
+    root = test_env["tmp_path"] / "isolated"
+    shutil.copytree(SCRIPTS_DIR, root / "scripts")
+    (root / "src").symlink_to(REPO_ROOT / "src", target_is_directory=True)
+    (root / ".venv").symlink_to(REPO_ROOT / ".venv", target_is_directory=True)
+    lib = root / "scripts/th-watch-lib.sh"
+    source = lib.read_text()
+    source = source.replace(
+        "  local repo\n",
+        "  if [[ ${FAIL_MODEL_LOOKUP:-0} == 1 && $1 == -c && $2 == *AGY_DEFAULT_MODEL* ]]; then echo simulated-lookup-failure >&2; return 17; fi\n  local repo\n",
+        1,
+    )
+    lib.write_text(source)
+    task = _create_task_dir(test_env["tmp_path"], "lazy_model")
+    captured = test_env["tmp_path"] / "agy-args.txt"
+    stub = test_env["bin_dir"] / "agy"
+    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{captured}"\n')
+    stub.chmod(0o755)
+    env = {
+        **test_env["env"],
+        "FAIL_MODEL_LOOKUP": str(int(fail_lookup)),
+        "HOME": str(test_env["tmp_path"]),
+    }
+    env.pop("TH_AGY_MODEL", None)
+    if override is not None:
+        env["TH_AGY_MODEL"] = override
+    result = subprocess.run(
+        [
+            str(root / "scripts/th-launch.sh"),
+            str(task),
+            "agy",
+            model,
+            "none",
+            str(task),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=45,
+    )
+    assert result.returncode == rc, result.stdout + result.stderr
+    if rc:
+        assert "agy 기본 모델 조회 실패:" in result.stderr
+        assert "simulated-lookup-failure" in result.stderr
+        assert not captured.exists()
+    else:
+        args = captured.read_text().splitlines()
+        assert args[args.index("--model") + 1] == (expected or AGY_DEFAULT_MODEL)

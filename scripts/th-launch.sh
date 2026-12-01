@@ -82,18 +82,29 @@ if [[ "$worker_type" == "codex" ]]; then
     model=$1; effort=$2; worktree=$3; shift 3
   fi
 elif [[ "$worker_type" == "agy" ]]; then
-  agy_default_model=${TH_AGY_MODEL:-$(th_python -c "from team_harness.agent_models import AGY_DEFAULT_MODEL; print(AGY_DEFAULT_MODEL)")}
+  agy_default_model() {
+    if [[ -n ${TH_AGY_MODEL:-} ]]; then
+      printf '%s\n' "$TH_AGY_MODEL"
+    else
+      local value
+      if ! value=$(th_python -c "from team_harness.agent_models import AGY_DEFAULT_MODEL; print(AGY_DEFAULT_MODEL)"); then
+        echo 'agy 기본 모델 조회 실패: AGY_DEFAULT_MODEL을 읽을 수 없습니다' >&2
+        return 2
+      fi
+      printf '%s\n' "$value"
+    fi
+  }
   if (( $# >= 3 )); then
     model=$1; effort=$2; worktree=$3; shift 3
   elif (( $# == 2 )); then
     model=$1; effort="none"; worktree=$2; shift 2
   elif (( $# == 1 )); then
-    model="$agy_default_model"; effort="none"; worktree=$1; shift 1
+    model=""; effort="none"; worktree=$1; shift 1
   else
-    model="$agy_default_model"; effort="none"; worktree="$task_dir"
+    model=""; effort="none"; worktree="$task_dir"
   fi
   if [[ -z "$model" || "$model" == "-" || "$model" == "default" ]]; then
-    model="$agy_default_model"
+    model=$(agy_default_model) || exit 2
   fi
 elif [[ "$worker_type" == "claude" ]]; then
   if (( $# >= 3 )); then
