@@ -758,9 +758,8 @@ def evaluate(folder: Path, data: dict) -> tuple[dict[str, tuple[str, str]], bool
     timeout = (
         15 if adopted else float(os.environ.get("TH_CROSSCHECK_TIMEOUT_MIN", "30"))
     ) * 60
-    expired = (
-        now() - datetime.fromisoformat(data["started"])
-    ).total_seconds() > timeout
+    started = datetime.fromisoformat(data["started"]).timestamp()
+    current = now().timestamp()
     results: dict[str, tuple[str, str]] = {}
     pending = False
     for name in data.get("names", NAMES):
@@ -787,9 +786,11 @@ def evaluate(folder: Path, data: dict) -> tuple[dict[str, tuple[str, str]], bool
             reasons.append("LAUNCH_FAILED")
         if (own / "FAILED").exists():
             reasons.append("FAILED")
-        if expired:
+        done_path = own / "DONE"
+        done = done_path.is_file()
+        finished = done_path.stat().st_mtime if done else current
+        if finished - started > timeout:
             reasons.append("시간 초과")
-        done = (own / "DONE").is_file()
         if not done and not alive(own / "worker.pid"):
             reasons.append("DONE 없이 프로세스 종료")
         if reasons:

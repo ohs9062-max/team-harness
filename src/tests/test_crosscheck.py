@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
+from datetime import timedelta
+from datetime import timezone
 import json
 import os
 from pathlib import Path
@@ -169,6 +172,47 @@ def test_pending_and_failures(
     assert cc.verdict(folder)[1]["sol"][0] == "UNAVAILABLE"
     monkeypatch.setenv("TH_CROSSCHECK_TIMEOUT_MIN", "0")
     assert all(x[0] == "UNAVAILABLE" for x in cc.verdict(folder)[1].values())
+
+
+@pytest.mark.parametrize(
+    ("completion_minutes", "expected_rc", "expected_result"),
+    [(5, 0, "PASS"), (20, 1, "UNAVAILABLE"), (None, 1, "UNAVAILABLE")],
+)
+def test_adopt_timeout_uses_completion_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    completion_minutes: int | None,
+    expected_rc: int,
+    expected_result: str,
+) -> None:
+    started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(cc, "now", lambda: started + timedelta(minutes=20))
+    monkeypatch.setattr(cc, "alive", lambda path: True)
+    (tmp_path / "evidence.sha256").write_text("")
+    own = tmp_path / "sol"
+    own.mkdir()
+    if completion_minutes is not None:
+        (own / "DONE").write_text("done")
+        timestamp = (started + timedelta(minutes=completion_minutes)).timestamp()
+        os.utime(own / "DONE", (timestamp, timestamp))
+        (own / "VERDICT.md").write_text("반례: 없음\nVERDICT: PASS\n")
+    data = {
+        "mode": "adopt",
+        "started": started.isoformat(),
+        "names": ["sol"],
+        "models": {"sol": "test"},
+        "claim": "test",
+        "repo": None,
+        "evidence": [],
+        "source": [],
+        "evidence_manifest_hash": cc.digest(tmp_path / "evidence.sha256"),
+    }
+    (tmp_path / "crosscheck.json").write_text(json.dumps(data))
+    rc, results, _ = cc.verdict(tmp_path)
+    assert rc == expected_rc
+    assert results["sol"][0] == expected_result
+    if expected_result == "UNAVAILABLE":
+        assert "시간 초과" in results["sol"][1]
 
 
 def test_tamper_and_override(sample: tuple[Path, argparse.Namespace]) -> None:
