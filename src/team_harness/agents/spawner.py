@@ -208,30 +208,20 @@ async def spawn(
             depth = int(merged_env.get("TH_SHIM_DEPTH", "0")) + 1
         except ValueError:
             depth = None
-        if not any(
-            env.get(key)
-            for env in (os.environ, merged_env)
-            for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID")
-        ):
-            try:
-                event = await asyncio.to_thread(
-                    launch_pipeline.start_event,
-                    str(status_task_dir or log_dir / agent_id),
-                    "spawner",
-                    agent_type,
-                    command,
-                    str(cwd),
-                    depth if depth is not None else 0,
-                )
-            except Exception:  # noqa: BLE001
-                pass  # Observation must never prevent the worker from starting.
-        # The parent's event describes this launch only, not commands run by
-        # the worker. Bypass our shell shim for this one already-observed CLI.
-        already_observed = event is not None or any(
-            env.get(key)
-            for env in (os.environ, merged_env)
-            for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID")
-        )
+        try:
+            event = await asyncio.to_thread(
+                launch_pipeline.start_event,
+                str(status_task_dir or log_dir / agent_id),
+                "spawner",
+                agent_type,
+                command,
+                str(cwd),
+                depth if depth is not None else 0,
+            )
+        except Exception:  # noqa: BLE001
+            pass  # Observation must never prevent the worker from starting.
+        # Only bypass the shim when this worker has its own event.
+        already_observed = event is not None
         for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID"):
             merged_env.pop(key, None)
         if already_observed:
@@ -251,10 +241,7 @@ async def spawn(
 
                         if not has_ancestor_command("th-launch.sh"):
                             merged_env["TH_SHIM_DEPTH"] = str(depth)
-                            if (
-                                event is not None
-                                and merged_env.get("TH_SHIM_QUIET") != "1"
-                            ):
+                            if merged_env.get("TH_SHIM_QUIET") != "1":
                                 lines = [
                                     f"[th] {warning}\n"
                                     for warning in event.warnings[:5]

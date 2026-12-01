@@ -748,7 +748,9 @@ async def test_spawn_pipeline_records_exit_without_propagating_marker(
 
 
 @pytest.mark.asyncio
-async def test_spawn_inherited_event_does_not_duplicate(tmp_path, monkeypatch):
+async def test_spawn_inherited_event_creates_worker_event(tmp_path, monkeypatch):
+    import json
+
     monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
     monkeypatch.setenv("TH_EXEC_ID", "outer")
     fake = tmp_path / "fake"
@@ -767,6 +769,21 @@ async def test_spawn_inherited_event_does_not_duplicate(tmp_path, monkeypatch):
         extra_env={"MARKER": str(tmp_path / "marker")},
     )
     assert await result.proc.wait() == 7
-    await asyncio.sleep(0.1)
+    tasks = [
+        task
+        for task in asyncio.all_tasks()
+        if task is not asyncio.current_task()
+        and task.get_coro().__qualname__.endswith("spawn.<locals>.record_exit")
+    ]
+    if tasks:
+        await asyncio.gather(*tasks)
     assert (tmp_path / "marker").read_text() == ""
-    assert not (tmp_path / "watch" / "exec_pipeline.jsonl").exists()
+    rows = [
+        json.loads(line)
+        for line in (tmp_path / "watch" / "exec_pipeline.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert len({row["event"]["event_id"] for row in rows}) == 1
+    assert {row["event"]["route"] for row in rows} == {"spawner"}
+    assert [row["event"]["exit_code"] for row in rows if row["phase"] == "post"] == [7]
