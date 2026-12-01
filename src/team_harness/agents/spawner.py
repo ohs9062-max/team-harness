@@ -213,7 +213,7 @@ async def spawn(
                 launch_pipeline.start_event,
                 str(status_task_dir or log_dir / agent_id),
                 "spawner",
-                agent_type,
+                Path(command[0]).name,
                 command,
                 str(cwd),
                 depth if depth is not None else 0,
