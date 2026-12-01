@@ -30,3 +30,5 @@ PY
 cd "$root"
 env -u PYTHONPATH -u TH_EXEC_ID -u TH_EXEC_EVENT_ID \
     "$root/scripts/th-env.sh" -m pytest -q -s src/tests/test_spawner_interception.py
+env -u PYTHONPATH -u TH_EXEC_ID -u TH_EXEC_EVENT_ID \
+    "$root/scripts/th-env.sh" -m pytest -q -s src/tests/test_watchd_interception_measure.py
