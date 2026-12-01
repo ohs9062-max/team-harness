@@ -702,3 +702,68 @@ async def test_sdk_worker_and_shell_admission_share_a_limit(tmp_path, monkeypatc
         await running.proc.wait()
     admitted = subprocess.run(command, capture_output=True, text=True)
     assert admitted.returncode == 0, admitted.stderr
+
+
+@pytest.mark.asyncio
+async def test_spawn_pipeline_records_exit_and_propagates_marker(tmp_path, monkeypatch):
+    import json
+
+    watch = tmp_path / "watch"
+    monkeypatch.setenv("TH_WATCH_DIR", str(watch))
+    monkeypatch.setenv("TH_NO_DAEMON", "1")
+    monkeypatch.delenv("TH_EXEC_ID", raising=False)
+    monkeypatch.delenv("TH_EXEC_EVENT_ID", raising=False)
+    fake = tmp_path / "fake"
+    fake.write_text('#!/bin/sh\nprintf "%s" "$TH_EXEC_ID" > "$MARKER"\nexit 7\n')
+    fake.chmod(0o755)
+    config = Config(
+        agent_templates={"codex": AgentTemplate(command=(str(fake),), model_flag=None)}
+    )
+    result = await spawn(
+        "test",
+        "codex",
+        "hello",
+        tmp_path,
+        config,
+        tmp_path / "logs",
+        extra_env={"MARKER": str(tmp_path / "marker")},
+    )
+    assert await result.proc.wait() == 7
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        ledger = watch / "exec_pipeline.jsonl"
+        rows = (
+            [json.loads(line) for line in ledger.read_text().splitlines()]
+            if ledger.exists()
+            else []
+        )
+        if any(r["phase"] == "post" for r in rows):
+            break
+    assert {r["event"]["event_id"] for r in rows} == {(tmp_path / "marker").read_text()}
+    assert {r["event"]["route"] for r in rows} == {"spawner"}
+    assert [r["event"]["exit_code"] for r in rows if r["phase"] == "post"] == [7]
+
+
+@pytest.mark.asyncio
+async def test_spawn_inherited_event_does_not_duplicate(tmp_path, monkeypatch):
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
+    monkeypatch.setenv("TH_EXEC_ID", "outer")
+    fake = tmp_path / "fake"
+    fake.write_text('#!/bin/sh\nprintf "%s" "$TH_EXEC_ID" > "$MARKER"\nexit 7\n')
+    fake.chmod(0o755)
+    config = Config(
+        agent_templates={"codex": AgentTemplate(command=(str(fake),), model_flag=None)}
+    )
+    result = await spawn(
+        "test",
+        "codex",
+        "hello",
+        tmp_path,
+        config,
+        tmp_path / "logs",
+        extra_env={"MARKER": str(tmp_path / "marker")},
+    )
+    assert await result.proc.wait() == 7
+    await asyncio.sleep(0.1)
+    assert (tmp_path / "marker").read_text() == "outer"
+    assert not (tmp_path / "watch" / "exec_pipeline.jsonl").exists()

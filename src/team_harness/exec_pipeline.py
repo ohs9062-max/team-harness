@@ -172,13 +172,14 @@ def _policy(event: ExecEvent) -> StageResult:
             task, event.tool, model, effort, wd, active_workers=workers
         )
         owner_pid = event.pid if event.pid is not None else os.getpid()
-        rows[uuid.uuid4().hex] = {
-            "pid": owner_pid,
-            "start": capture_starttime(owner_pid),
-            "worker": resource_slots.worker_family(event.tool),
-            "task": str(task),
-            "bound": False,
-        }
+        if event.route != "spawner":
+            rows[uuid.uuid4().hex] = {
+                "pid": owner_pid,
+                "start": capture_starttime(owner_pid),
+                "worker": resource_slots.worker_family(event.tool),
+                "task": str(task),
+                "bound": False,
+            }
     event.context["policy"] = [v._asdict() for v in violations]
     event.context["policy_warnings"] = launch_policy.check_warnings(event.tool)
     return StageResult("execution_policy", 0)

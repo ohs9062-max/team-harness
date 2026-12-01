@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import uuid
 
+from team_harness import launch_pipeline
 from team_harness.agents.process_identity import capture_starttime
 from team_harness.agents.registry import build_command
 from team_harness.agents.registry import resolve_template
@@ -142,6 +143,9 @@ async def spawn(
         # an arbitrary child worker's. Agent tools explicitly inject a newly
         # derived value only for ``type=harness`` descendants.
         merged_env.pop(INHERITED_CALLER_CONTEXT_ENV, None)
+    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID"):
+        if os.environ.get(key):
+            merged_env[key] = os.environ[key]
 
     request = asyncio.create_task(
         asyncio.to_thread(
@@ -161,9 +165,31 @@ async def spawn(
         raise
     stdout_file = None
     stderr_file = None
+    event = None
     try:
         stdout_file = stdout_path.open("wb")
         stderr_file = stderr_path.open("wb")
+        if not any(
+            env.get(key)
+            for env in (os.environ, merged_env)
+            for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID")
+        ):
+            try:
+                event = await asyncio.to_thread(
+                    launch_pipeline.start_event,
+                    str(status_task_dir or log_dir / agent_id),
+                    "spawner",
+                    agent_type,
+                    command,
+                    str(cwd),
+                )
+                merged_env["TH_EXEC_ID"] = event.event_id
+            except Exception:  # noqa: BLE001
+                pass  # Observation must never prevent the worker from starting.
+        if merged_env.get("TH_EXEC_ID") or merged_env.get("TH_EXEC_EVENT_ID"):
+            # Older deployed shims also run an observation-only pipeline for
+            # workers and do not recognize TH_EXEC_ID themselves.
+            merged_env["TH_SHIM"] = "0"
         # The worker is the process-group leader and writes its streams
         # directly to the caller-owned log files. Descendants inherit both the
         # group and file descriptors, preserving crash-recovery visibility.
@@ -218,19 +244,29 @@ async def spawn(
             identity,
         )
 
-        async def record_exit():
-            rc = await proc.wait()
-            append(
-                {
-                    **status_record,
-                    "exit_code": rc,
-                    "finished": __import__("time").time(),
-                }
-            )
-
-        asyncio.create_task(record_exit())
     except OSError:
-        pass  # Status observation must not prevent a worker from running.
+        status_record = None  # Status observation must not prevent execution.
+
+    async def record_exit():
+        rc = await proc.wait()
+        if status_record is not None:
+            try:
+                append(
+                    {
+                        **status_record,
+                        "exit_code": rc,
+                        "finished": __import__("time").time(),
+                    }
+                )
+            except OSError:
+                pass
+        if event is not None:
+            try:
+                await asyncio.to_thread(launch_pipeline.finish_event, event, rc)
+            except Exception:  # noqa: BLE001
+                pass
+
+    asyncio.create_task(record_exit())
     return SpawnResult(
         proc=proc,
         command=command,

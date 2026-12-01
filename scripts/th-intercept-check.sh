@@ -25,3 +25,8 @@ with tempfile.TemporaryDirectory(prefix='th-intercept-job-') as tmp:
         raise SystemExit('FAIL job/detached post')
     print('PASS job/detached watchd post=1 exit_code=unknown')
 PY
+# Exercise the worker-producing paths with a fake CLI. The legacy checks above
+# separately report whether complete interactive sessions were exercised.
+cd "$root"
+env -u PYTHONPATH -u TH_EXEC_ID -u TH_EXEC_EVENT_ID \
+    "$root/scripts/th-env.sh" -m pytest -q -s src/tests/test_spawner_interception.py

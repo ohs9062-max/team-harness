@@ -21,6 +21,29 @@ def state_path(task: str, route: str) -> Path:
     return Path(task) / name
 
 
+def start_event(
+    task: str, route: str, tool: str, argv: list[str], cwd: str
+) -> ExecEvent:
+    event = ExecEvent(
+        task=task,
+        route=route,
+        tool=tool,
+        argv=argv,
+        cwd=cwd,
+        role=os.environ.get("TH_ROLE", ""),
+        session=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
+    )
+    run_pre(event)
+    event.task = task
+    return event
+
+
+def finish_event(event: ExecEvent, result: int) -> None:
+    event.exit_code = result
+    event.ended_at = datetime.now(UTC).isoformat()
+    run_post(event)
+
+
 def pre(task: str, route: str, tool: str, argv: list[str]) -> None:
     if os.environ.get("TH_EXEC_ID") or os.environ.get("TH_EXEC_EVENT_ID"):
         return
