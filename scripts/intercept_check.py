@@ -317,8 +317,6 @@ def main() -> int:
                 f"rc={proc.returncode} exit_code={observed} 공통 사건 {'있음' if changed else '없음(빈칸)'}",
             )
         for cell, reason in (
-            ("watchd/retry", "기존 테스트 및 코드 경로 참조; 실제 재시도 미실행"),
-            ("watchd/continue", "기존 테스트 및 코드 경로 참조; 실제 자동 계속 미실행"),
             ("cli/run", "모델 세션 구동 미실측"),
             ("cli/repl", "대화형 진입점 미실측"),
             ("protocol/mode_c", "전체 역할 파이프라인 미실측"),

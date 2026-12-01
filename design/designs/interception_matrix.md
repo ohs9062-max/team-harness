@@ -6,7 +6,7 @@
 |---|---|
 | ① th-launch 워커 codex/agy/claude | 가짜 codex 실행에서 공통 사건 확인 (`scripts/th-intercept-check.sh`, `launch/codex`); 각 CLI의 pre 경로는 `scripts/th-launch.sh:393`, `:405`, `:443`, post는 watchd 종료 관찰 시 기록. agy/claude 전체 실행은 미실측. |
 | ② th-job-start | `--wait`는 종료 코드를 직접 post. 분리 job은 watchd가 종료를 관찰해 post 1회; exit_code 파일이 없으면 unknown (`scripts/th-watch-lib.sh:586`, `scripts/th-intercept-check.sh`: `job/detached`). |
-| ③ watchd 재시도·자동 계속 | 격리 가짜 codex의 실패 후 재시도 함수 및 자동 계속 정책을 직접 호출하고 단발 watchd로 종료를 관찰: 재실행마다 `th_launch` pre/post 확인, exit_code 파일이 없으면 실제 종료 0이어도 unknown (`src/tests/test_watchd_interception_measure.py`, `scripts/th-watch-lib.sh:469`, `src/team_harness/worker_relaunch.py:54`). watchd의 전체 자동 감지부터 시작한 재현은 미측정. 기존 검사기의 SKIP은 구 검사 항목이다. |
+| ③ watchd 재시도·자동 계속 | 격리 가짜 codex 실패 후 단발 watchd가 자동 계속을 선택해 재실행하고 두 시도의 `th_launch` pre/post를 각각 확인한다. 실패 감지와 후속 digest/검증 조건 준비 후 자동 계속을 실행하고 종료 post 관찰에 단발 watchd를 다시 사용한다 (`src/tests/test_watchd_interception_measure.py`). 재시도 함수 직접 호출 측정도 유지한다. exit_code는 unknown으로 기록한다. |
 | ④ th run/repl | PASS — 공통 코디네이터 도구의 `spawn_agent` 바인딩을 가짜 CLI로 호출해 `spawner` 사건 1개와 exit 7 확인. 전체 모델 세션과 대화형 repl 자체는 미실측 (`src/team_harness/cli.py:332`, `:393`) |
 | ⑤ protocol A/B/C | PASS — 공통 `TeamHarnessAgentRunner` 역할 실행기에서 `spawner` 사건 1개와 exit 7 확인. 각 모드의 전체 역할 흐름은 미실측 (`src/team_harness/protocol/mode_c.py:165`) |
 | ⑥ SDK | PASS — SDK에서 직접 사용하는 `spawner.spawn` 호출에서 `spawner` 사건 1개와 exit 7 확인. `TeamHarness.run`의 전체 모델 세션은 미실측 (`src/team_harness/harness.py:131`) |
