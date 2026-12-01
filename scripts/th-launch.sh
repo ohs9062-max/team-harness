@@ -82,17 +82,18 @@ if [[ "$worker_type" == "codex" ]]; then
     model=$1; effort=$2; worktree=$3; shift 3
   fi
 elif [[ "$worker_type" == "agy" ]]; then
+  agy_default_model=${TH_AGY_MODEL:-$(th_python -c "from team_harness.agent_models import AGY_DEFAULT_MODEL; print(AGY_DEFAULT_MODEL)")}
   if (( $# >= 3 )); then
     model=$1; effort=$2; worktree=$3; shift 3
   elif (( $# == 2 )); then
     model=$1; effort="none"; worktree=$2; shift 2
   elif (( $# == 1 )); then
-    model="Gemini 3.8 Flash (High)"; effort="none"; worktree=$1; shift 1
+    model="$agy_default_model"; effort="none"; worktree=$1; shift 1
   else
-    model="Gemini 3.8 Flash (High)"; effort="none"; worktree="$task_dir"
+    model="$agy_default_model"; effort="none"; worktree="$task_dir"
   fi
   if [[ -z "$model" || "$model" == "-" || "$model" == "default" ]]; then
-    model="Gemini 3.8 Flash (High)"
+    model="$agy_default_model"
   fi
 elif [[ "$worker_type" == "claude" ]]; then
   if (( $# >= 3 )); then

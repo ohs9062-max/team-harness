@@ -9,6 +9,7 @@ from typing import cast
 from typing import Literal
 import warnings
 
+from team_harness.agent_models import AGY_DEFAULT_MODEL
 from team_harness.agents.context_graph import ContextGraphSettings
 from team_harness.agents.template import AgentTemplate
 from team_harness.agents.template import DEFAULT_AGENT_TEMPLATES
@@ -465,11 +466,11 @@ min_agent_lifetime_before_kill_s = 600.0
 #
 # [protocol.roles.mode_c_review]
 # agent = "antigravity"
-# model = "Gemini 3.8 Flash (High)"
+# model = "__AGY_DEFAULT_MODEL__"
 
 """
         + _STRUCTURED_AGENTS_BLOCK
-    )
+    ).replace("__AGY_DEFAULT_MODEL__", AGY_DEFAULT_MODEL)
 
 
 def _local_config_text() -> str:
@@ -597,11 +598,11 @@ min_agent_lifetime_before_kill_s = 600.0
 #
 # [protocol.roles.mode_c_review]
 # agent = "antigravity"
-# model = "Gemini 3.8 Flash (High)"
+# model = "__AGY_DEFAULT_MODEL__"
 
 """
         + _STRUCTURED_AGENTS_BLOCK
-    )
+    ).replace("__AGY_DEFAULT_MODEL__", AGY_DEFAULT_MODEL)
 
 
 def _parse_allowed_agents(raw: str | list[str] | None) -> list[str] | None:

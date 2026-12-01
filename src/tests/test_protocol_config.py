@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from team_harness.agent_models import AGY_DEFAULT_MODEL
 from team_harness.agents.manager import AgentManager
 from team_harness.agents.registry import build_command
 from team_harness.agents.registry import resolve_template
@@ -203,7 +204,7 @@ def test_1_env_empty_defaults_maintained():
     assert cfg.mode_a_worker_1.model == "gpt-6.1-terra"
     assert cfg.mode_a_worker_1.effort == "medium"
     assert cfg.mode_a_worker_2.agent_type == "antigravity"
-    assert cfg.mode_a_worker_2.model == "Gemini 3.8 Flash (High)"
+    assert cfg.mode_a_worker_2.model == AGY_DEFAULT_MODEL
     assert cfg.mode_a_worker_2.effort is None
     assert cfg.mode_a_final.agent_type == "codex"
     assert cfg.mode_a_final.model == "gpt-6.1-terra"
@@ -220,7 +221,7 @@ def test_1_env_empty_defaults_maintained():
     assert cfg.mode_c_implement.model == "gpt-6.1-terra"
     assert cfg.mode_c_implement.effort == "medium"
     assert cfg.mode_c_review.agent_type == "antigravity"
-    assert cfg.mode_c_review.model == "Gemini 3.8 Flash (High)"
+    assert cfg.mode_c_review.model == AGY_DEFAULT_MODEL
     assert cfg.mode_c_review.effort is None
 
 

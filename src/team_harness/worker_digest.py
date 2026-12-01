@@ -32,6 +32,7 @@ from typing import Iterator
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from team_harness.agent_models import AGY_DEFAULT_MODEL
 from team_harness.cause_check import has_cause_hypothesis
 from team_harness.cause_check import has_symptom_section
 from team_harness.one_line import one_line
@@ -561,7 +562,7 @@ def summary_command(worker: str, model: str, output: Path) -> list[str]:
             "--sandbox",
             "--disable-slash-commands",
             "--model",
-            model or "Gemini 3.8 Flash (High)",
+            model or AGY_DEFAULT_MODEL,
             "--print",
         ]
     if worker == "claude":

@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 
+from team_harness.agent_models import AGY_DEFAULT_MODEL
 from team_harness.observation_events import coordinator_workspace
 
 if __package__:
@@ -435,7 +436,7 @@ def adopt(args: argparse.Namespace) -> int:
         "launching": True,
         "models": {
             "terra": os.environ.get("TH_ADOPT_MODEL", "gpt-6.1-terra"),
-            "agy": os.environ.get("TH_ADOPT_MODEL", "Gemini 3.8 Flash (High)"),
+            "agy": os.environ.get("TH_ADOPT_MODEL", AGY_DEFAULT_MODEL),
             "sol": os.environ.get("TH_CROSSCHECK_SOL_MODEL", "gpt-6.1-sol"),
             "argon": os.environ.get(
                 "TH_CROSSCHECK_ARGON_MODEL", "gemini-4-argon-medium"

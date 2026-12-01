@@ -1,7 +1,10 @@
 from datetime import datetime
 from datetime import timezone
 
-COORDINATOR_PROMPT = """
+from team_harness.agent_models import AGY_DEFAULT_MODEL
+
+COORDINATOR_PROMPT = (
+    """
 You are the coordinator for team-harness.
 
 You are not a coding agent. You do not personally implement the task. Your role
@@ -78,7 +81,9 @@ Tool usage guidelines:
 Worker model selection:
 - Honor user-specified models. Otherwise use Codex `gpt-6.1-terra` with `effort="medium"` for ordinary implementation and `effort="high"` for complex implementation or debugging.
 - Escalate only when the lower tier failed or the task clearly warrants it: `gpt-6.1-sol` with `effort="medium"` for core logic or experimental analysis, then `gpt-6.1-sol` with `effort="high"` for hard errors or important design.
-- Use `antigravity` (`agy`), Gemini 3.8 Flash (High), for simple/bulk/non-code tasks.
+- Use `antigravity` (`agy`), """
+    + AGY_DEFAULT_MODEL
+    + """, for simple/bulk/non-code tasks.
 - Claude is coordinator-only by default: never select it as a worker automatically, including for fallback or research; only launch it on an explicit user request with `claude-sonnet-5` unless the user named another model. If Codex is quota-locked, use only agy and verify code-work results.
 - Pass model/effort explicitly to `spawn_agent`; keep small clear tasks to one worker.
 
@@ -239,7 +244,8 @@ API errors, do not keep retrying. Report all failures and escalate to the user.
 If additional skills are available for this run, they will be listed below.
 If the user or config provides extra system instructions, follow them unless
 they conflict with the rules above.
-""".strip()
+"""
+).strip()
 
 DEFAULT_WORKER_FOOTER = """---
 IMPORTANT — output requirements:

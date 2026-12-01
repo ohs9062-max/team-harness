@@ -3665,3 +3665,41 @@ def test_user_stopped_launch_requires_direct_launch(test_env: dict):
     assert direct.returncode == 0, direct.stderr
     assert not (task / "STOPPED_BY_USER").exists()
     assert "사용자 직접 재실행" in (task / "STATUS").read_text()
+
+
+def test_agy_default_model_is_shared_with_launch(test_env: dict):
+    from team_harness.agent_models import AGY_DEFAULT_MODEL
+
+    task_dir = _create_task_dir(test_env["tmp_path"], "agy_default")
+    captured = test_env["tmp_path"] / "agy-args.txt"
+    stub = test_env["bin_dir"] / "agy"
+    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{captured}"\n')
+    stub.chmod(0o755)
+    env = {**test_env["env"]}
+    env.pop("TH_AGY_MODEL", None)
+    result = subprocess.run(
+        [str(SCRIPTS_DIR / "th-launch.sh"), str(task_dir), "agy"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    args = captured.read_text().splitlines()
+    assert args[args.index("--model") + 1] == AGY_DEFAULT_MODEL
+
+
+def test_obsolete_agy_model_absent_from_production_code():
+    root = SCRIPTS_DIR.parent
+    paths = (
+        subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+        .decode()
+        .split("\0")
+    )
+    obsolete = "Gemini " + "3.8"
+    for name in paths:
+        path = root / name
+        if not name or name.startswith(("src/tests/", "docs/", "design/", "_outputs/")):
+            continue
+        if path.suffix in {".md", ".rst", ".txt"} or not path.is_file():
+            continue
+        assert obsolete not in path.read_bytes().decode("utf-8", errors="ignore"), name

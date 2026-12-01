@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from team_harness.agent_models import AGY_DEFAULT_MODEL
 from team_harness.protocol.models import normalize_agent_type
 
 
@@ -82,7 +83,7 @@ class ProtocolConfig:
     )
     mode_a_worker_2: ProtocolAgentSpec = field(
         default_factory=lambda: ProtocolAgentSpec(
-            agent_type="antigravity", model="Gemini 3.8 Flash (High)"
+            agent_type="antigravity", model=AGY_DEFAULT_MODEL
         )
     )
     mode_a_final: ProtocolAgentSpec = field(
@@ -107,7 +108,7 @@ class ProtocolConfig:
     )
     mode_c_review: ProtocolAgentSpec = field(
         default_factory=lambda: ProtocolAgentSpec(
-            agent_type="antigravity", model="Gemini 3.8 Flash (High)"
+            agent_type="antigravity", model=AGY_DEFAULT_MODEL
         )
     )
     symlink_ignored_dirs: tuple[str, ...] = field(default_factory=tuple)
@@ -319,7 +320,7 @@ def load_protocol_config(
         "HARNESS_MODE_A_WORKER_2_AGENT",
         "HARNESS_MODE_A_WORKER_2_MODEL",
         "antigravity",
-        "Gemini 3.8 Flash (High)",
+        AGY_DEFAULT_MODEL,
         runtime_effort=mode_a_worker_2_effort,
         effort_var="HARNESS_MODE_A_WORKER_2_EFFORT",
         runtime_role=runtime_roles.get("mode_a_worker_2"),
@@ -390,7 +391,7 @@ def load_protocol_config(
         "HARNESS_MODE_C_REVIEW_AGENT",
         "HARNESS_MODE_C_REVIEW_MODEL",
         "antigravity",
-        "Gemini 3.8 Flash (High)",
+        AGY_DEFAULT_MODEL,
         runtime_effort=mode_c_review_effort,
         effort_var="HARNESS_MODE_C_REVIEW_EFFORT",
         runtime_role=runtime_roles.get("mode_c_review"),
