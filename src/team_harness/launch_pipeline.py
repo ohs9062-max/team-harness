@@ -22,7 +22,7 @@ def state_path(task: str, route: str) -> Path:
 
 
 def start_event(
-    task: str, route: str, tool: str, argv: list[str], cwd: str
+    task: str, route: str, tool: str, argv: list[str], cwd: str, depth: int = 0
 ) -> ExecEvent:
     event = ExecEvent(
         task=task,
@@ -30,6 +30,7 @@ def start_event(
         tool=tool,
         argv=argv,
         cwd=cwd,
+        depth=depth,
         role=os.environ.get("TH_ROLE", ""),
         session=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
     )

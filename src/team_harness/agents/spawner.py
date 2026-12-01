@@ -204,6 +204,10 @@ async def spawn(
     try:
         stdout_file = stdout_path.open("wb")
         stderr_file = stderr_path.open("wb")
+        try:
+            depth = int(merged_env.get("TH_SHIM_DEPTH", "0")) + 1
+        except ValueError:
+            depth = None
         if not any(
             env.get(key)
             for env in (os.environ, merged_env)
@@ -217,6 +221,7 @@ async def spawn(
                     agent_type,
                     command,
                     str(cwd),
+                    depth if depth is not None else 0,
                 )
             except Exception:  # noqa: BLE001
                 pass  # Observation must never prevent the worker from starting.
@@ -231,8 +236,37 @@ async def spawn(
             merged_env.pop(key, None)
         if already_observed:
             try:
-                command = _skip_path_shim(command, merged_env, cwd)
-            except OSError:
+                resolved = _skip_path_shim(command, merged_env, cwd)
+                if resolved != command and merged_env.get("TH_SHIM") != "0":
+                    args = command[1:]
+                    eligible = agent_type != "codex" or (
+                        "exec" in args
+                        and (
+                            "resume" not in args
+                            or args.index("exec") < args.index("resume")
+                        )
+                    )
+                    if eligible and depth is not None:
+                        from team_harness.proc_observer import has_ancestor_command
+
+                        if not has_ancestor_command("th-launch.sh"):
+                            merged_env["TH_SHIM_DEPTH"] = str(depth)
+                            if (
+                                event is not None
+                                and merged_env.get("TH_SHIM_QUIET") != "1"
+                            ):
+                                lines = [
+                                    f"[th] {warning}\n"
+                                    for warning in event.warnings[:5]
+                                ]
+                                if len(event.warnings) > 5:
+                                    lines.append(
+                                        f"[th] 외 {len(event.warnings) - 5}건\n"
+                                    )
+                                stderr_file.write("".join(lines).encode())
+                                stderr_file.flush()
+                command = resolved
+            except Exception:  # noqa: BLE001
                 pass  # Observation must never prevent the worker from starting.
         # The worker is the process-group leader and writes its streams
         # directly to the caller-owned log files. Descendants inherit both the
