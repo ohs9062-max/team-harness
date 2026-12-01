@@ -100,7 +100,7 @@ watch_retire_settled() {
     flock -x 200 || exit 1
     tmp=$(mktemp "$watch_dir/.tasks.XXXXXX") || exit 1
     while IFS= read -r task || [[ -n $task ]]; do
-      if [[ -n $task && -d $task && -f $task/DONE && ! -e $task/FAILED && ! -e $task/VERIFY_FAILED ]] && ! compgen -G "$task/FAILED.*" >/dev/null && watch_task_settled "$task" "$cutoff"; then
+      if [[ -n $task && -d $task && ! -e $task/FAILED && ! -e $task/VERIFY_FAILED ]] && ! compgen -G "$task/FAILED.*" >/dev/null && { [[ -f $task/DONE ]] || { [[ -f $task/.th_job_only && ! -e $task/worker.pid ]] && grep -Eq '"ended_at"[[:space:]]*:[[:space:]]*"[^"]+"' "$task/.th_job_exec_event" 2>/dev/null; }; } && watch_task_settled "$task" "$cutoff"; then
         printf '%s\n' "$task" >> "$watch_dir/tasks_done.txt" || { rm -f "$tmp"; exit 1; }
         changed=1
       else

@@ -115,6 +115,40 @@ def test_retirement_keeps_recent_and_pending_tasks(tmp_path: Path) -> None:
     assert (watch / "tasks_done.txt").read_text().splitlines() == [str(old)]
 
 
+def test_retirement_of_job_only_requires_post_and_no_live_job(tmp_path: Path) -> None:
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    finished, running, unposted = (
+        tmp_path / n for n in ("finished", "running", "unposted")
+    )
+    epoch = time.time() - 90000
+    for task in (finished, running, unposted):
+        task.mkdir()
+        (task / ".th_job_only").touch()
+        (task / ".th_job_detached").touch()
+        (task / "job.pid").write_text(str(os.getpid() if task == running else 99999999))
+        (task / ".th_job_exec_event").write_text(
+            '{"ended_at": "' + ("" if task == unposted else "2026-01-01") + '"}'
+        )
+        for path in task.iterdir():
+            os.utime(path, (epoch, epoch))
+        assert (
+            run_bash(
+                'watch_task_signature "$1" > "$1/.th_daemon.settled"', task
+            ).returncode
+            == 0
+        )
+        os.utime(task / ".th_daemon.settled", (epoch, epoch))
+    (watch / "tasks.txt").write_text(f"{finished}\n{running}\n{unposted}\n")
+    result = run_bash('watch_retire_settled "$1"', watch)
+    assert result.returncode == 0, result.stderr
+    assert (watch / "tasks.txt").read_text().splitlines() == [
+        str(running),
+        str(unposted),
+    ]
+    assert (watch / "tasks_done.txt").read_text().splitlines() == [str(finished)]
+
+
 def test_failed_pending_continue_reaches_policy_on_next_pass(tmp_path: Path) -> None:
     task = tmp_path / "task"
     watch = tmp_path / "watch"
