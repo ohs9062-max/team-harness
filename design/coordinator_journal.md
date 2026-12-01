@@ -32,3 +32,17 @@ workspace coordinator.  Its journal belongs to its dedicated run directory:
 The embedded coordinator may read the workspace's `.claude/current_status.md`,
 `.claude/work_log.md`, and `.claude/inbox.md` for context, but must never write
 them; those files remain owned by the coordinator working in that workspace.
+
+Daily maintenance archives dated status records to `.claude/history.md` for all
+registered coordinator workspaces (never worker output directories). The target
+is 2048 UTF-8 bytes and 40 lines; retain today and yesterday plus the five newest
+entries per record section. Preserve `사용자 의도·선호`, `Fixed principles`,
+`Adopted model` / `채택 모델`, `Active work` / `진행 중`, and `Decisions waiting` /
+`결정 대기` sections verbatim. Only `Recent decisions`, `Recent mistakes and
+lessons`, and dated level-two sections are eligible; unknown sections and undated
+entries stay. If protected content alone exceeds the target, emit one maintenance
+event and leave status untouched; other retained overflow also emits an event.
+Back up the original under `.claude/archive/`, fsync history before atomic status
+replacement, and skip replacement if an editor changed the source. History
+transaction markers prevent duplicate append on retries. Launch/watch appenders,
+not daily maintenance, rotate `work_log.md` when its modification date changes.

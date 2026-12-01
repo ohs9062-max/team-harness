@@ -228,10 +228,17 @@ def archive_workspace(
     owner_root: Path, now: datetime, dry_run: bool = False
 ) -> list[Move]:
     owner = Path(owner_root).resolve()
+    # Never process task worktrees, including stale worker owner registrations.
+    if "_outputs" in owner.parts or (owner / ".th_owner").exists():
+        return []
     root = owner / ".claude"
     log = root / "archive/archive.log"
     moves: list[Move] = []
     if root.is_dir():
+        from team_harness.status_archive import archive_status
+
+        if archive_status(root, now, dry_run=dry_run):
+            moves.append(Move(root / "current_status.md", root / "history.md"))
         _inbox(root, now, dry_run, moves, log)
         for src in [*root.glob("work_log_*.md"), root / "workers_archive.md"]:
             if src.is_file() and now.timestamp() - src.stat().st_mtime >= 7 * 86400:

@@ -21,7 +21,7 @@ def start(owner: Path | None = None) -> None:
         return
     wd = watch_dir()
     wd.mkdir(parents=True, exist_ok=True)
-    if owner is not None:
+    if owner is not None and os.environ.get("TH_ROLE") != "worker":
         resolved = owner.resolve()
         if resolved.exists() and not resolved.is_dir():
             from team_harness.observation_events import coordinator_workspace
