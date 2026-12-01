@@ -237,7 +237,10 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
                 result[str(p.relative_to(path))] = "symlink:" + os.readlink(p)
                 continue
             if p.parent == task and (
-                name in volatile or name.startswith(".th_") or name.endswith(".pid")
+                name in volatile
+                or name.startswith(".th_")
+                or name.endswith(".pid")
+                or name.endswith(".log")
             ):
                 continue
             mode = os.lstat(p).st_mode

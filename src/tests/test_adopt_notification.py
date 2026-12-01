@@ -106,7 +106,7 @@ def test_notification_retains_verdict_and_failure(
     [
         "REPORT.md",
         "VERDICT.md",
-        "worker.log",
+        "wt/worker.log",
         "code.py",
         "wt/STATUS",
         "wt/.auto_continue.lock",
@@ -119,6 +119,16 @@ def test_real_evidence_is_still_monitored(tmp_path: Path, name: str) -> None:
     evidence.parent.mkdir(parents=True, exist_ok=True)
     evidence.write_text("evidence changed")
     assert cc.verdict(folder)[1]["terra"][0] == "UNAVAILABLE"
+
+
+def test_top_level_logs_can_change_during_adoption(tmp_path: Path) -> None:
+    task = tmp_path / "task"
+    folder = fixture(task, "PASS")
+    for name in ("verify_output.log", "codex.log"):
+        (task / name).write_text("updated after adoption started")
+    rc, results, _ = cc.verdict(folder)
+    assert rc == 0
+    assert results["terra"][0] == "PASS"
 
 
 def test_unavailable_pass_is_never_announced_as_pass(
