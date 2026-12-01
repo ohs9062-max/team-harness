@@ -974,3 +974,13 @@ Claude와 agy 변환 명령은 호출마다 고유한 환경 변수 할당으로
 | th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 없음(git 실행 안 함) | 없음 | 없음 | protocol 통합 단계가 git merge/push를 쓰면 전역 hook이 같이 동작 | 없음 | 없음 | 에이전트가 Bash로 친 git push/merge도 git hook에서 기록 | 동일 | 동일 | 전역 `~/.team-harness/githooks/{pre-push,post-merge}` + team-harness `.githooks` | 사용자가 셸에서 직접 친 `git merge`·`git push` |
+
+## TH-D63. 워커 생성에도 공통 실행 사건을 기록한다
+
+run/repl 도구, protocol 역할 실행기와 SDK에서 공통으로 사용하는 `spawner.spawn`이 실행 전과 종료 후 파이프라인을 호출한다. 이미 상위 실행 사건 표시가 있으면 새 사건을 만들지 않고, 새 사건의 표시는 자식에게 전달한다. 기존 PATH shim의 관찰 중복은 표시가 있는 자식에서 비활성화한다. 기존 워커 슬롯 예약을 재사용하며 파이프라인 실패나 pre 차단 판정은 워커 실행을 막지 않는다. 이벤트 루프가 워커 종료 직후 닫히면 백그라운드 post가 누락될 수 있다.
+
+### 적용 경로:
+
+| th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 변경 없음(P7) | 변경 없음 | 도구의 spawner pre/post | 역할 실행기의 spawner pre/post | spawner pre/post | 사건 표시가 있으면 중복 관찰 방지 | 상위 표시 승계 | 상위 표시 승계 | 상위 표시 승계 | 변경 없음(P7c) | 셸에서 직접 실행한 `th run`, `th protocol run`, SDK 스크립트의 워커 생성 |

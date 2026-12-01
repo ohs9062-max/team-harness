@@ -7,9 +7,9 @@
 | ① th-launch 워커 codex/agy/claude | codex 가짜 CLI 호출과 DONE 확인, 공통 사건 없음 — 그대로(빈칸), SKIP; agy/claude 미실측. 직접 실행은 `scripts/th-launch.sh:380` |
 | ② th-job-start | `--wait`는 종료 코드를 직접 post. 분리 job은 watchd가 종료를 관찰해 post 1회; exit_code 파일이 없으면 unknown (`scripts/th-watch-lib.sh`). `scripts/th-intercept-check.sh`에서 직접 실행을 확인한다. |
 | ③ watchd 재시도·자동 계속 | 테스트로 확인: `test_rollover_is_excluded_from_retry_count`, `test_continue_relaunch_uses_rollover_accounting` 통과. 실제 재시도 미실측, SKIP. 재시도는 `scripts/th-watch-lib.sh:464`, 자동 계속은 `src/team_harness/worker_relaunch.py:55` |
-| ④ th run/repl | 미실측, SKIP — run은 코디네이터 API, repl은 대화형 진입점 (`src/team_harness/cli.py:332`, `:393`) |
-| ⑤ protocol A/B/C | 미실측, SKIP — MODE C 역할 실행기 (`src/team_harness/protocol/mode_c.py:165`) |
-| ⑥ SDK | 미실측, SKIP — `TeamHarness.run`은 코디네이터 실행을 준비 (`src/team_harness/harness.py:131`) |
+| ④ th run/repl | PASS — 공통 코디네이터 도구의 `spawn_agent` 바인딩을 가짜 CLI로 호출해 `spawner` 사건 1개와 exit 7 확인. 전체 모델 세션과 대화형 repl 자체는 미실측 (`src/team_harness/cli.py:332`, `:393`) |
+| ⑤ protocol A/B/C | PASS — 공통 `TeamHarnessAgentRunner` 역할 실행기에서 `spawner` 사건 1개와 exit 7 확인. 각 모드의 전체 역할 흐름은 미실측 (`src/team_harness/protocol/mode_c.py:165`) |
+| ⑥ SDK | PASS — SDK에서 직접 사용하는 `spawner.spawn` 호출에서 `spawner` 사건 1개와 exit 7 확인. `TeamHarness.run`의 전체 모델 세션은 미실측 (`src/team_harness/harness.py:131`) |
 | ⑦ 직접 codex exec / agy -p / claude -p | th 작업 생성(PATH shim) — 각 로그 49·50·51행, 가짜 실제 CLI와 설치 shim 사용 |
 | ⑧ 직접 연 대화형 codex/agy/claude 프로세스 자체 | 그대로(의도) — `src/team_harness/launch_shim.py:172`의 비대화 분기와 `:183`의 직접 exec; 내부 명령은 각 hook 적용 대상 (`design/decisions.md:929`, `:942`) |
 | ⑭ git merge/push | 전역 git hook에서 merge는 pre/post, push는 pre 사건을 기록한다. 저장소 hook은 연결하며 로컬 core.hooksPath는 전역 설정보다 우선한다. |
@@ -32,3 +32,5 @@
 ## 한계와 재현
 
 `bash scripts/th-intercept-check.sh`는 격리된 임시 HOME, TH_WATCH_DIR, 가짜 CLI를 사용하고 데몬을 끈다. `--live`는 기본적으로 꺼져 있으며 별도 인증이 필요한 격리 HOME에서 실제 CLI 네 번을 호출한다. 빈칸과 미실측 경로, 실제 hook 등록 및 승인 UI, 모든 셸 구문은 확인하지 않았다. 분류기의 기존 K22 한계는 `design/requirements.md:95` 참조.
+
+④⑤⑥은 각각 도구 바인딩, protocol 역할 실행기, SDK 직접 spawn의 워커 생성 부분을 측정한다. 기존 검사기의 전체 모델 세션 SKIP은 그대로 별도 표시한다. 이벤트 루프가 워커 종료 직후 닫히면 비동기 post가 누락될 수 있다.
