@@ -36,12 +36,19 @@ them; those files remain owned by the coordinator working in that workspace.
 Daily maintenance archives dated status records to `.claude/history.md` for all
 registered coordinator workspaces (never worker output directories). The target
 is 2048 UTF-8 bytes and 40 lines; retain today and yesterday plus the five newest
-entries per record section. Preserve `사용자 의도·선호`, `Fixed principles`,
-`Adopted model` / `채택 모델`, `Active work` / `진행 중`, and `Decisions waiting` /
-`결정 대기` sections verbatim. Only `Recent decisions`, `Recent mistakes and
-lessons`, and dated level-two sections are eligible; unknown sections and undated
-entries stay. If protected content alone exceeds the target, emit one maintenance
-event and leave status untouched; other retained overflow also emits an event.
+entries per record section (`Recent decisions`, `Recent mistakes and lessons`,
+`최근 … 기록`). Accept ISO dates and MM-DD (optionally HH:MM, bold, bullets or
+rows); yearless dates mean the closest valid date on or before today. Strip
+parenthetical and em-dash heading descriptions before classification. Archive
+level-two date-title sections as whole records once two days old; retain nested
+containers conservatively. In `Active work` / `진행 중`, archive only entries at
+least three days old, preserving recent and undated work. Preserve top-level
+heading blocks, user intent/preferences, `Fixed principles`, `Adopted model` /
+`현재 채택 모델` / `채택 모델`, `채택·후보`, `Decisions waiting` /
+`사용자 결정 대기` / `결정 대기`, `운영 주의`, unknown sections and undated
+entries. Replace removed records with one dated automatic-history notice per
+section; update its cumulative line count on later moves. Even if preserved
+content alone exceeds the target, archive eligible records and emit a warning.
 Back up the original under `.claude/archive/`, fsync history before atomic status
 replacement, and skip replacement if an editor changed the source. History
 transaction markers prevent duplicate append on retries. Launch/watch appenders,

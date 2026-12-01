@@ -21,27 +21,55 @@ PROTECTED = (
     "사용자 선호",
     "fixed principles",
     "adopted model",
+    "현재 채택 모델",
     "채택 모델",
-    "active work",
-    "진행 중",
+    "채택·후보",
     "decisions waiting",
+    "사용자 결정 대기",
     "결정 대기",
+    "운영 주의",
 )
-RECENT = ("recent decisions", "recent mistakes and lessons")
-DATE = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
+ACTIVE = ("active work", "진행 중")
+RECENT = ("recent decisions", "recent mistakes", "recent decisions/mistakes")
+DATE = re.compile(r"(?<![\d-])(?:\d{4}-)?\d{2}-\d{2}(?![\d-])")
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+NOTICE = re.compile(r"^- \(\d{4}-\d{2}-\d{2} 자동 이관: (\d+)줄 → history\.md\)\s*$")
+ENTRY = re.compile(r"^\s*(?:[-*+] |\d+[.)] |\|)")
 
 
-def _date(text: str) -> date | None:
+def _date(text: str, today: date) -> date | None:
     match = DATE.search(text)
-    try:
-        return date.fromisoformat(match[1]) if match else None
-    except ValueError:
+    if not match:
         return None
+    value = match[0]
+    if len(value) == 10:
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return None
+    # A yearless date denotes its most recent occurrence, including leap days.
+    for year in range(today.year, max(0, today.year - 8), -1):
+        try:
+            stamp = date.fromisoformat(f"{year:04}-{value}")
+        except ValueError:
+            continue
+        if stamp <= today:
+            return stamp
+    return None
 
 
 def _named(title: str, names: tuple[str, ...]) -> bool:
     return any(title == name or title.startswith(name + " ") for name in names)
+
+
+def _title(title: str) -> str:
+    return re.split(r"\s*[（(]|\s+—\s*", title.lower(), maxsplit=1)[0].strip()
+
+
+def _time(text: str) -> str:
+    stamp = DATE.search(text)
+    clock = re.match(r"\s+(\d{2}:\d{2})", text[stamp.end() :]) if stamp else None
+    return clock[1] if clock else "00:00"
 
 
 def _large(data: bytes) -> bool:
@@ -49,80 +77,96 @@ def _large(data: bytes) -> bool:
 
 
 def plan(data: bytes, today: date) -> tuple[bytes, bytes, bool]:
-    """Return retained and removed bytes; unknown and protected text is immutable."""
-    text = data.decode("utf-8")  # Invalid UTF-8 is never rewritten.
-    lines = text.splitlines(keepends=True)
-    protected: list[str] = []
-    groups: dict[str, list[tuple[date, int, int]]] = {}
-    section = ""
-    preserve = False
+    """Archive only recognized dated records; preserve all other original bytes."""
+    lines = data.decode("utf-8").splitlines(keepends=True)
+    removed: set[int] = set()
+    notices: dict[int, str] = {}
+    replaced_notices: set[int] = set()
     protected_level = 0
+    cutoff = today - timedelta(days=1)  # Today and yesterday.
     i = 0
     while i < len(lines):
         heading = HEADING.match(lines[i].rstrip("\r\n"))
-        if heading:
-            level = len(heading[1])
-            section = heading[2].lower()
-            if protected_level and level <= protected_level:
-                protected_level = 0
-            preserve = bool(protected_level) or _named(section, PROTECTED)
-            if preserve and not protected_level:
+        if not heading:
+            i += 1
+            continue
+        level = len(heading[1])
+        title = _title(heading[2])
+        if protected_level and level <= protected_level:
+            protected_level = 0
+        if protected_level or _named(title, PROTECTED):
+            if not protected_level and level > 1:
                 protected_level = level
-            if (
-                not preserve
-                and level == 2
-                and re.match(r"^\d{4}-\d{2}-\d{2}(?:\s|$)", section)
-                and _date(section) is not None
-            ):
-                end = i + 1
-                while end < len(lines):
-                    following = HEADING.match(lines[end].rstrip("\r\n"))
-                    if following and len(following[1]) <= level:
-                        break
-                    end += 1
-                stamp = _date(section)
-                # Nested headings may contain protected or unknown sections.
-                # Preserve the entire dated container rather than infer ownership.
-                if not any(
-                    HEADING.match(line.rstrip("\r\n")) for line in lines[i + 1 : end]
-                ):
-                    if stamp is not None:
-                        groups.setdefault("dated sections", []).append((stamp, i, end))
-                    i = end
-                    continue
-        if preserve:
-            protected.append(lines[i])
-        elif _named(section, RECENT) and re.match(
-            r"^\s*(?:[-*+] |\d+[.)] |\|)", lines[i]
+            i += 1
+            continue
+        end = i + 1
+        while end < len(lines) and not HEADING.match(lines[end].rstrip("\r\n")):
+            end += 1
+        stamp = _date(title, today)
+        dated = level == 2 and DATE.match(title) is not None and stamp is not None
+        # A nested heading makes dated-section ownership ambiguous: keep it all.
+        nested = (
+            end < len(lines) and len(lines[end]) - len(lines[end].lstrip("#")) > level
+        )
+        section_removed: set[int] = set()
+        if dated and not nested and stamp is not None and stamp < cutoff:
+            section_removed.update(range(i, end))
+        elif level > 1 and (
+            _named(title, ACTIVE)
+            or _named(title, RECENT)
+            or re.fullmatch(r"최근 .*기록", title)
         ):
-            stamp = _date(lines[i])
-            if stamp is not None:
-                end = i + 1
-                # Keep multiline list entries together; table rows are atomic.
-                if not lines[i].lstrip().startswith("|"):
-                    while end < len(lines) and re.match(r"^(?: {2,}|\t)\S", lines[end]):
-                        end += 1
-                groups.setdefault(section, []).append((stamp, i, end))
-                i = end
-                continue
-        i += 1
-    if _large("".join(protected).encode()):
-        return data, b"", True
-    removed: set[int] = set()
-    cutoff = today - timedelta(days=1)  # Today and yesterday.
-    for entries in groups.values():
-        latest = {
-            start
-            for _, start, _ in sorted(
-                entries, key=lambda e: (e[0], e[1]), reverse=True
-            )[:KEEP_LATEST]
-        }
-        for stamp, start, end in entries:
-            if stamp < cutoff and start not in latest:
-                removed.update(range(start, end))
-    keep = "".join(
-        line for index, line in enumerate(lines) if index not in removed
-    ).encode()
+            entries: list[tuple[date, int, int]] = []
+            j = i + 1
+            while j < end:
+                entry_date = _date(lines[j], today) if ENTRY.match(lines[j]) else None
+                if entry_date is None or NOTICE.match(lines[j]):
+                    j += 1
+                    continue
+                stop = j + 1
+                if not lines[j].lstrip().startswith("|"):
+                    while stop < end and re.match(r"^(?: {2,}|\t)\S", lines[stop]):
+                        stop += 1
+                entries.append((entry_date, j, stop))
+                j = stop
+            latest = {
+                start
+                for _, start, _ in sorted(
+                    entries,
+                    key=lambda e: (e[0], _time(lines[e[1]]), -e[1]),
+                    reverse=True,
+                )[:KEEP_LATEST]
+            }
+            for entry_date, start, stop in entries:
+                eligible = (
+                    (today - entry_date).days >= 3
+                    if _named(title, ACTIVE)
+                    else entry_date < cutoff and start not in latest
+                )
+                if eligible:
+                    section_removed.update(range(start, stop))
+        if section_removed:
+            prior = [j for j in range(i + 1, end) if NOTICE.match(lines[j])]
+            total = len(section_removed - set(prior))
+            for j in prior:
+                match = NOTICE.match(lines[j])
+                if match:
+                    total += int(match[1])
+            replaced_notices.update(prior)
+            removed.update(section_removed - set(prior))
+            newline = "\r\n" if lines[i].endswith("\r\n") else "\n"
+            position = i if i in section_removed else i + 1
+            notices[position] = (
+                f"- ({today.isoformat()} 자동 이관: {total}줄 → history.md){newline}"
+            )
+        i = end
+    kept: list[str] = []
+    for index, line in enumerate(lines):
+        if index in notices:
+            kept.append(notices[index])
+        if index not in removed and index not in replaced_notices:
+            kept.append(line)
+    keep = "".join(kept).encode()
     old = "".join(line for index, line in enumerate(lines) if index in removed).encode()
     return keep, old, _large(keep)
 
