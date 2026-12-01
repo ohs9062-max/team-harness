@@ -44,6 +44,7 @@ watch_task_signature() {
 
 watch_task_settled() {
   local task=$1 cutoff=${2:-} marker file pid terminal
+  if [[ -f $task/.th_job_detached ]] && grep -q '"ended_at": ""' "$task/.th_job_exec_event" 2>/dev/null; then return 1; fi
   if [[ -f $task/FAILED ]]; then
     terminal=failed
   elif [[ -f $task/DONE ]]; then
@@ -578,6 +579,16 @@ inspect_task_event() {
   local discovered_pids
   discovered_pids=$(task_live_pids "$task")
   if [[ -n $(printf "%s\n" "$discovered_pids" | grep -v -x -F -- "$current_worker_pid") ]]; then distinct_job_alive=1; fi
+  # Do not hold the watcher on post processing or on a launch in progress.
+  # The launch lock also prevents posting an old observation to a new event.
+  if [[ $marker_prefix == .th_daemon && -f $task/.th_job_detached && $current_job_pid =~ ^[1-9][0-9]*$ && $distinct_job_alive != 1 && $current_job_pid != "$current_worker_pid" ]] && grep -q '"ended_at": ""' "$task/.th_job_exec_event" 2>/dev/null; then
+    (
+      exec 9>"$task/.th_launch.lock" || exit 0
+      flock -xn 9 || exit 0
+      [[ -f $task/.th_job_detached && $(cat "$task/job.pid" 2>/dev/null) == "$current_job_pid" ]] || exit 0
+      timeout 2s "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/th-env.sh" -m team_harness.launch_pipeline post "$task" th_job_start unknown >/dev/null 2>&1 || true
+    ) 201>&- </dev/null >/dev/null 2>&1 &
+  fi
   if (( current_worker_alive )) || [[ $distinct_job_alive == 1 ]]; then
     rm -f "$marker".handoff_wait.*
   fi

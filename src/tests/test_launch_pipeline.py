@@ -200,34 +200,109 @@ def test_launch_records_completion(tmp_path: Path) -> None:
     assert records[-1]["event"]["result_paths"] == [str(task / "DONE")]
 
 
-def test_detached_job_has_no_existing_post_site(tmp_path: Path) -> None:
+@pytest.mark.parametrize("exit_value", [0, 7, None])
+@pytest.mark.parametrize("with_file", [False, True])
+def test_detached_job_watch_posts_once(
+    tmp_path: Path, exit_value: int | None, with_file: bool
+) -> None:
+    import signal
     import time
 
     task, watch = tmp_path / "task", tmp_path / "watch"
     task.mkdir()
-    env = dict(os.environ, TH_WATCH_DIR=str(watch), TH_NO_DAEMON="1")
-    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE"):
+    watch.mkdir()
+    env = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        TH_WATCH_DIR=str(watch),
+        TH_NO_DAEMON="1",
+        TH_ONCE="1",
+        TH_JEV_WATCH="off",
+        TEAM_HARNESS_JEV="0",
+    )
+    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE", "TH_WORKER_OUTPUT_DIR"):
         env.pop(key, None)
+    (watch / "tasks.txt").write_text(f"{task}\n")
+    code = "sleep 2; exit " + str(exit_value or 0)
     proc = subprocess.run(
-        [
-            str(ROOT / "scripts/th-job-start.sh"),
-            str(task),
-            "--",
-            "sh",
-            "-c",
-            'echo 7 > "$TH_JOB_TASK/exit_code"; exit 7',
-        ],
+        [str(ROOT / "scripts/th-job-start.sh"), str(task), "--", "sh", "-c", code],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    event = json.loads((task / ".th_job_exec_event").read_text())
+    if with_file:
+        (task / "exit_code").write_text("42\n")
+    if exit_value is None:
+        os.killpg(int(proc.stdout.strip()), signal.SIGTERM)
+    time.sleep(3)
+    for _ in range(2):
+        subprocess.run(
+            [str(ROOT / "scripts/th-watchd.sh")],
+            env=env,
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            timeout=20,
+        )
+        time.sleep(1)
+    event_after = json.loads((task / ".th_job_exec_event").read_text())
+    assert event_after["ended_at"]
+    assert event_after["exit_code"] == (42 if with_file else None)
+    rows = [
+        row for row in ledger(watch) if row["event"]["event_id"] == event["event_id"]
+    ]
+    assert {row["phase"] for row in rows} == {"pre", "post"}
+    assert sum(row["phase"] == "post" for row in rows) == 1
+    print(
+        f"detached exit={exit_value} file={with_file} ended_at={event_after['ended_at']} exit_code={event_after['exit_code']} phases=pre,post"
+    )
+
+
+def test_detached_watch_does_not_post_while_running(tmp_path: Path) -> None:
+    import signal
+
+    task, watch = tmp_path / "task", tmp_path / "watch"
+    task.mkdir()
+    watch.mkdir()
+    env = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        TH_WATCH_DIR=str(watch),
+        TH_NO_DAEMON="1",
+        TH_ONCE="1",
+        TH_JEV_WATCH="off",
+        TEAM_HARNESS_JEV="0",
+    )
+    for key in (
+        "TH_EXEC_ID",
+        "TH_EXEC_EVENT_ID",
+        "TH_ROLE",
+        "TH_WORKER_OUTPUT_DIR",
+        "TH_WORKSPACE",
+    ):
+        env.pop(key, None)
+    (watch / "tasks.txt").write_text(f"{task}\n")
+    proc = subprocess.run(
+        [str(ROOT / "scripts/th-job-start.sh"), str(task), "--", "sleep", "15"],
+        cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
-        check=False,
+        check=True,
     )
-    assert proc.returncode == 0
-    deadline = time.monotonic() + 5
-    while not (task / "exit_code").exists() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert (task / "exit_code").read_text().strip() == "7"
-    rows = ledger(watch)
-    assert {row["phase"] for row in rows} == {"pre"}
-    assert len({row["event"]["event_id"] for row in rows}) == 1
-    print("job/direct unique_events=1 phases=pre; post absent")
+    pid = int(proc.stdout.strip())
+    try:
+        subprocess.run(
+            [str(ROOT / "scripts/th-watchd.sh")],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        assert not json.loads((task / ".th_job_exec_event").read_text())["ended_at"]
+    finally:
+        os.killpg(pid, signal.SIGTERM)
