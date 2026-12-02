@@ -73,14 +73,16 @@ def coordinator_workspace(
     return workspace
 
 
-def _append(workspace: str, session: str, message: str) -> None:
+def _append(
+    workspace: str, session: str, message: str, *, broadcast: bool = False
+) -> None:
     owner = Path(workspace)
     if not owner.is_absolute() or not owner.is_dir():
         return
     directory = owner / ".claude"
     if not directory.is_dir():
         return
-    if not valid_route_key(session):
+    if not valid_route_key(session) and not (broadcast and session == "*"):
         return
     route = session
     with (directory / ".inbox_cursor.lock").open("a") as lock:

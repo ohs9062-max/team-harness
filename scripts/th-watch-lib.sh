@@ -481,6 +481,11 @@ PY
   return 0
 }
 
+watch_auto_adopt() {
+  local task=$1 owner=$2
+  timeout 2s "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/th-env.sh" -m team_harness.auto_adopt launch "$task" "$owner" "$(cat "$task/.th_session" 2>/dev/null || true)" >/dev/null 2>&1 || true
+}
+
 inspect_task_event() {
   local task=$1 watch_dir=$2 marker_prefix=$3 stall_sec=$4 target_workspace=$5 callback_fn=$6
   [[ -n $task && -d $task ]] || return 0
@@ -595,6 +600,7 @@ inspect_task_event() {
   # above to finish before settling, and never route it through worker policy.
   if [[ -f $task/.th_job_only && ! -e $task/worker.pid ]]; then
     if [[ $marker_prefix == .th_daemon && $distinct_job_alive != 1 && -s $task/.th_job_exec_event ]] && ! grep -q '"ended_at": ""' "$task/.th_job_exec_event"; then
+      watch_auto_adopt "$task" "$owner"
       watch_task_signature "$task" > "$marker.settled"
     fi
     return 0

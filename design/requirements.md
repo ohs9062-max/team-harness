@@ -45,7 +45,7 @@
 | R10 | 자동 재시도 실패 알림 작업·종류·사유 기준 1회 | **main 반영** | `scripts/th-watch-lib.sh` |
 | R10 | 검수 실패 알림에 FAIL 항목의 원인 표시 | **main 반영** | `scripts/th-watchd.sh` |
 | R3 | REPORT 첫 줄·저널 결정 줄 정확 형식 판정, 누락·오형식=1; result_guard.py(미반영 A07)는 반영 시 새 방향(0=성공·2=실패)으로 | 통합 커밋(미반영) | `src/team_harness/result_guard.py` |
-| R1 일부 | 결과 2(실패류)·실험 완료 시 자동 독립 검증(일반 작업의 단순 FAILED는 제외; A07 result_guard.py 순수 함수 main 반영(TH-D57 방향), 호출처 연결은 후속), 쿼터 거부 시 pending 후 재시도 | 통합 커밋(미반영) + 미커밋 수정 | result_guard.py, th-watchd.sh |
+| R1 일부 | 결과 2 REPORT·결과 0/2 실험 종료의 자동 독립 검증 연결(K55, TH-D64): watchd·관찰 post가 공통 auto_adopt 호출; 단순 FAILED 제외, 1회 표식·중단/ship/검증자 제외·TH_AUTO_ADOPT=0; 쿼터 잠금은 대기 알림(정기 재시도는 후속) | K55 구현·격리 재현 | auto_adopt.py, result_guard.py, exec_pipeline.py, th-watchd.sh |
 | R1 일부 | 실험 지시서 `## 입력 반영`·`## 대조군` 필수(TH_BRIEF_OK로 우회 불가) | 통합 커밋(미반영) | `src/team_harness/brief_check.py` |
 | R5 | 결정 ID별 crosscheck 2회 상한, 3번째 rc=2 + `채택 판단 요청 — 사용자` 사건. **같은 decision ID일 때만 공유** | 통합 커밋(미반영) | `src/team_harness/crosscheck.py` |
 | R6 | main push 범위에 `Crosscheck:` 또는 `Verify-Exempt:` trailer 필수(team-harness 저장소만) | 통합 커밋(미반영) | `.githooks/pre-push` |
@@ -105,6 +105,7 @@
 | K24 | 쿼터 잠금 판정에서 파일 읽기 직후 stat이 FileNotFoundError면 해제로 본다(quota_lock.py:47,77; 실제로는 파일 삭제 시에만) | `_outputs/a03_quota_expiry_20261126_r2_v3/.th_adopt/terra/VERDICT.md` | 알려진 한계, 사용자 결정 |
 | K23 | design 디렉터리 source의 채택 영수증에 decisions.md 대상 누락 | `src/team_harness/adoption_gate.py` | 해결 (커밋: fix(R6,K23): bind design directory receipt subject) |
 | K22 | Claude hook 실행 감싸기(P1)는 `&&`·`;`·`\|`·`&` 복합 셸 명령을 감싸지 않고 원래대로 실행(`exec_map.py:14`) | `_outputs/p1_claude_hook_20261125_v2/.th_adopt/terra/VERDICT.md` | 공통 분류기에서 복합 명령 구간별 가로채기 구현; 끝의 단독 `&` 및 명령 치환을 분류하고 백그라운드 래퍼로 종료 코드를 기록; 중간 `&`는 기존 처리 유지; 큰따옴표 안의 명령 치환도 원문에서 추출해 재귀 분류(깊이 3); 더 깊은 치환은 분류되지 않을 수 있음. 인용된 `&&`·`;`도 구분자로 볼 수 있음(`echo "&&" python train.py` 과잉 감싸기); 복합 구간의 사용자 규칙은 인용 정규화 후 적용; 셸 주석(`#`) 안의 대상도 감쌀 수 있음 |
+| K55 | 종료 판정 result_guard 호출처가 없어 결과 2·실험 결론의 독립 검증이 수동 실행에 의존 | 수정 전 test_auto_adopt.py: 자동 발동 3건 실패 | 공통 auto_adopt를 watchd 종료 분기·관찰 post에 연결; 격리 HOME/모델 스텁·preflight 검수, 채택 검증 대기 |
 
 ## 4. 오늘의 진행 원칙 (R13)
 

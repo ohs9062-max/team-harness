@@ -127,7 +127,14 @@ def run_pre(event: ExecEvent) -> list[StageResult]:
 
 
 def run_post(event: ExecEvent) -> list[StageResult]:
-    return _run(event, _post, "post")
+    results = _run(event, _post, "post")
+    # Completion side effects follow observed verification without adding a
+    # second post record for consumers that track one execution event.
+    try:
+        _auto_adopt(event)
+    except Exception:  # noqa: BLE001
+        pass  # Independent startup must never change the execution result.
+    return results
 
 
 def find_pre_event(pid: int, start: str) -> ExecEvent | None:
@@ -355,6 +362,21 @@ def _observed_verify(event: ExecEvent) -> StageResult:
         if launched
         else "unavailable",
     )
+
+
+def _auto_adopt(event: ExecEvent) -> None:
+    if event.route in {
+        "git_hook",
+        "path_shim",
+        "claude_hook",
+        "th_launch",
+        "th_job_start",
+    }:
+        return
+    if event.task:
+        from team_harness.auto_adopt import launch
+
+        launch(Path(event.task), event.owner, event.session)
 
 
 register_pre("execution_policy", _policy)

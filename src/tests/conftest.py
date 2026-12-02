@@ -43,6 +43,7 @@ from team_harness.tracking.context import ContextTracker  # noqa: E402
 def isolate_worker_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # Tests must never register real workers or start persistent maintenance.
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    monkeypatch.setenv("TH_AUTO_ADOPT", "0")
     monkeypatch.setenv("TH_NO_DAEMON", "1")
     monkeypatch.setenv("TH_NO_MAINTENANCE", "1")
     monkeypatch.setenv("TH_OBSERVE", "0")
