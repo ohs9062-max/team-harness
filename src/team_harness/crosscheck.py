@@ -226,7 +226,9 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
         dirs[:] = sorted(
             d
             for d in dirs
-            if d not in ignored and (d != "_outputs" or base.is_relative_to(task))
+            if d not in ignored
+            and not (base == task and re.fullmatch(r"\.th_adopt\.prev-[1-9][0-9]*", d))
+            and (d != "_outputs" or base.is_relative_to(task))
         )
         for name in list(dirs):
             p = base / name
@@ -391,13 +393,28 @@ def adopt(args: argparse.Namespace) -> int:
         sources = [Path(root).resolve()]
     folder = task / ".th_adopt"
     if folder.exists():
-        raise ValueError(f"기존 채택 검증이 있습니다: {folder}")
+        try:
+            previous = load(folder)
+            blocked = (folder / "adoption.json").exists() or previous.get("launching")
+            if not blocked:
+                _, blocked = evaluate(folder, previous)
+        except (OSError, ValueError, KeyError, TypeError):
+            blocked = True
+        if blocked:
+            raise ValueError(f"기존 채택 검증이 있습니다: {folder}")
     worker = getattr(args, "worker", "codex")
     if worker not in {"codex", "agy"} or (args.two and worker != "codex"):
         raise ValueError(
             "--worker supports codex|agy for a single verifier; --two uses the existing pair"
         )
     names = list(NAMES) if args.two else (["agy"] if worker == "agy" else ["terra"])
+    if folder.exists():
+        number = 1
+        while (task / f".th_adopt.prev-{number}").exists():
+            number += 1
+        archive = task / f".th_adopt.prev-{number}"
+        folder.rename(archive)
+        print(f"이전 채택 검증을 보존: {archive}", file=sys.stderr)
     evidence = [{"path": str(task), "copy": "", "hashes": adopt_snapshot(task, task)}]
     source_data = [
         {

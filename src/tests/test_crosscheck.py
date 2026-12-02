@@ -683,3 +683,49 @@ def test_adopt_brief_requires_execution_evidence(
             "40줄",
         ):
             assert required in brief
+
+
+def test_adopt_retries_finished_but_preserves_running_and_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.md").write_text("task")
+    source = tmp_path / "source"
+    source.write_text("source")
+    monkeypatch.setenv("TH_NO_DAEMON", "1")
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
+    monkeypatch.setenv("TH_INBOX_OWNER", str(tmp_path / "owner"))
+    monkeypatch.setattr(
+        cc.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    args = argparse.Namespace(
+        folder=str(task), claim="claim", source=[str(source)], two=False, worker="agy"
+    )
+    assert cc.adopt(args) == 0
+    folder = task / ".th_adopt"
+    (folder / "agy/DONE").write_text("done")
+    (folder / "agy/VERDICT.md").write_text("반례: 실패\nVERDICT: FAIL\n")
+    before = {
+        str(p.relative_to(folder)): p.read_bytes()
+        for p in folder.rglob("*")
+        if p.is_file()
+    }
+    assert cc.adopt(args) == 0
+    archived = task / ".th_adopt.prev-1"
+    assert before == {
+        str(p.relative_to(archived)): p.read_bytes()
+        for p in archived.rglob("*")
+        if p.is_file()
+    }
+    assert (folder / "crosscheck.json").is_file()
+    assert str(archived) in capsys.readouterr().err
+    (folder / "agy/worker.pid").write_text(str(os.getpid()))
+    with pytest.raises(ValueError, match="기존 채택 검증"):
+        cc.adopt(args)
+    (folder / "agy/worker.pid").unlink()
+    (folder / "adoption.json").write_text("{}")
+    with pytest.raises(ValueError, match="기존 채택 검증"):
+        cc.adopt(args)
