@@ -59,6 +59,7 @@
 
 | # | 내용 | 근거 | 상태 |
 |---|---|---|---|
+| K48 | 보관 후 이전 경로의 종료 워커에 관찰 종료 알림 발생 | `state_index.py`, `observation_events.py` | 해결 — 보관 로그로 등록 경로와 종료 시각 확인 |
 | K47 | 기한 안에 DONE을 남긴 뒤 기한 후 VERDICT.md만 수정해도 PASS로 채택 가능 | `src/team_harness/crosscheck.py`, `_outputs/k_crosscheck_timeout_20261202/.th_adopt/agy/VERDICT.md` | 해결 — DONE과 VERDICT.md 중 늦은 수정 시각으로 기한 판정 |
 | K46 | 기한 내 완료된 검증이 나중에 조회되면 시간 초과로 채택 보류 | `src/team_harness/crosscheck.py` | DONE 수정 시각으로 완료 기한 판정; 미완료는 현재 시각 사용 |
 | K45 | git hook 경로의 판독 불가 알림과 미확인 사건 누적 | `launch_pipeline.py`, `exec_pipeline.py` | 해결 — git hook은 pre/post 장부를 유지하고 관찰 검수 및 알림을 생략 |

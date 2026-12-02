@@ -120,6 +120,34 @@ def _paths(wd: Path) -> set[Path]:
     return tasks
 
 
+def _archived_paths(registered: set[Path]) -> dict[Path, datetime]:
+    """Recover old registered paths from the existing workspace archive logs."""
+    logs: set[Path] = set()
+    for task in registered:
+        if "_archive" not in task.parts:
+            continue
+        owner = _read(task / ".th_owner").strip()
+        if owner and Path(owner).is_absolute():
+            logs.add(Path(owner) / ".claude/archive/archive.log")
+    aliases: dict[Path, datetime] = {}
+    for log in logs:
+        for line in _read(log).splitlines():
+            parts = line.split(" | ")
+            if len(parts) != 3 or parts[2] not in {"VERIFIED", "VERIFY_NONE"}:
+                continue
+            source, sep, dest = parts[1].partition(" → ")
+            if not sep or Path(dest) not in registered:
+                continue
+            try:
+                stamp = datetime.fromisoformat(parts[0])
+                if stamp.tzinfo is None:
+                    stamp = stamp.astimezone()
+                aliases[Path(source)] = stamp
+            except ValueError:
+                continue
+    return aliases
+
+
 def _modified(path: Path, start: datetime) -> bool:
     try:
         return path.stat().st_mtime >= start.timestamp()
@@ -448,7 +476,9 @@ def update(
             try:
                 from team_harness.observation_events import process_events
 
-                process_events(db, registered_tasks, now)
+                process_events(
+                    db, registered_tasks, now, _archived_paths(registered_tasks)
+                )
             except Exception as exc:
                 _warn(wd / "th.db", exc)
         owner_roots = loss_report.owners(wd)

@@ -190,7 +190,12 @@ def _shim_only_reservation(location: str, pid: int, start: str) -> bool:
         return False
 
 
-def process_events(db: sqlite3.Connection, registered: set[Path], now: str) -> None:
+def process_events(
+    db: sqlite3.Connection,
+    registered: set[Path],
+    now: str,
+    archived: dict[Path, datetime] | None = None,
+) -> None:
     """Called only by maintenance, after processes and attempts have been indexed."""
     now_dt = datetime.fromisoformat(now)
     notify = os.environ.get("TH_OBSERVED_NOTIFY") != "0"
@@ -217,6 +222,21 @@ def process_events(db: sqlite3.Connection, registered: set[Path], now: str) -> N
                 continue
             if origin == "user" and not workspace and task:
                 workspace = task
+            archived_at = (archived or {}).get(Path(location)) if location else None
+            try:
+                ended = datetime.fromisoformat(ended_at)
+                if ended.tzinfo is None:
+                    ended = ended.astimezone()
+                archived_worker = (
+                    origin == "worker"
+                    and archived_at is not None
+                    and ended <= archived_at
+                    and not _shim_only_reservation(location, pid, start)
+                )
+            except (TypeError, ValueError):
+                archived_worker = False
+            if archived_worker:
+                continue
             if not workspace or (
                 location
                 and Path(location) in registered
