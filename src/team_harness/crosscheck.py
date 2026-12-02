@@ -789,6 +789,11 @@ def evaluate(folder: Path, data: dict) -> tuple[dict[str, tuple[str, str]], bool
         done_path = own / "DONE"
         done = done_path.is_file()
         finished = done_path.stat().st_mtime if done else current
+        if done:
+            try:
+                finished = max(finished, (own / "VERDICT.md").stat().st_mtime)
+            except OSError:
+                pass  # The existing verdict validation handles missing files.
         if finished - started > timeout:
             reasons.append("시간 초과")
         if not done and not alive(own / "worker.pid"):

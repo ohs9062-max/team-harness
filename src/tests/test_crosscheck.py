@@ -196,6 +196,7 @@ def test_adopt_timeout_uses_completion_time(
         timestamp = (started + timedelta(minutes=completion_minutes)).timestamp()
         os.utime(own / "DONE", (timestamp, timestamp))
         (own / "VERDICT.md").write_text("반례: 없음\nVERDICT: PASS\n")
+        os.utime(own / "VERDICT.md", (timestamp, timestamp))
     data = {
         "mode": "adopt",
         "started": started.isoformat(),
@@ -212,6 +213,45 @@ def test_adopt_timeout_uses_completion_time(
     assert rc == expected_rc
     assert results["sol"][0] == expected_result
     if expected_result == "UNAVAILABLE":
+        assert "시간 초과" in results["sol"][1]
+
+
+@pytest.mark.parametrize(
+    ("verdict_minutes", "expected_rc", "expected_result"),
+    [(20, 1, "UNAVAILABLE"), (3, 0, "PASS")],
+)
+def test_adopt_timeout_accounts_for_verdict_mtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    verdict_minutes: int,
+    expected_rc: int,
+    expected_result: str,
+) -> None:
+    started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(cc, "now", lambda: started + timedelta(minutes=25))
+    (tmp_path / "evidence.sha256").write_text("")
+    own = tmp_path / "sol"
+    own.mkdir()
+    (own / "DONE").write_text("done")
+    (own / "VERDICT.md").write_text("반례: 없음\nVERDICT: PASS\n")
+    for path, minutes in ((own / "DONE", 5), (own / "VERDICT.md", verdict_minutes)):
+        timestamp = (started + timedelta(minutes=minutes)).timestamp()
+        os.utime(path, (timestamp, timestamp))
+    data = {
+        "mode": "adopt",
+        "started": started.isoformat(),
+        "names": ["sol"],
+        "models": {"sol": "test"},
+        "claim": "test",
+        "repo": None,
+        "evidence": [],
+        "source": [],
+        "evidence_manifest_hash": cc.digest(tmp_path / "evidence.sha256"),
+    }
+    (tmp_path / "crosscheck.json").write_text(json.dumps(data))
+    rc, results, _ = cc.verdict(tmp_path)
+    assert (rc, results["sol"][0]) == (expected_rc, expected_result)
+    if expected_rc:
         assert "시간 초과" in results["sol"][1]
 
 

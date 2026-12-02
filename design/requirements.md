@@ -59,7 +59,7 @@
 
 | # | 내용 | 근거 | 상태 |
 |---|---|---|---|
-| K47 | 기한 안에 DONE을 남긴 뒤 기한 후 VERDICT.md만 수정해도 PASS로 채택 가능 | `src/team_harness/crosscheck.py` evaluate(DONE mtime만 사용), `_outputs/k_crosscheck_timeout_20261202/.th_adopt/agy/VERDICT.md` | 알려진 한계 — 후속: max(DONE, VERDICT.md) mtime |
+| K47 | 기한 안에 DONE을 남긴 뒤 기한 후 VERDICT.md만 수정해도 PASS로 채택 가능 | `src/team_harness/crosscheck.py`, `_outputs/k_crosscheck_timeout_20261202/.th_adopt/agy/VERDICT.md` | 해결 — DONE과 VERDICT.md 중 늦은 수정 시각으로 기한 판정 |
 | K46 | 기한 내 완료된 검증이 나중에 조회되면 시간 초과로 채택 보류 | `src/team_harness/crosscheck.py` | DONE 수정 시각으로 완료 기한 판정; 미완료는 현재 시각 사용 |
 | K45 | git hook 경로의 판독 불가 알림과 미확인 사건 누적 | `launch_pipeline.py`, `exec_pipeline.py` | 해결 — git hook은 pre/post 장부를 유지하고 관찰 검수 및 알림을 생략 |
 | K31 | 부분 설치 시 명령 미실행 | `_outputs/p2_review_20261127/sol/REPORT.md #1` | 알려진 한계, 후속 |
