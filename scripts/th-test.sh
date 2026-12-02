@@ -22,8 +22,10 @@ for key in tuple(os.environ):
 os.environ.pop("PYTHONNOUSERSITE", None)
 
 # Background shells can pass ignored terminal signals through exec.
-for sig in (signal.SIGINT, signal.SIGQUIT):
-    signal.signal(sig, signal.SIG_DFL)
+if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+if signal.getsignal(signal.SIGQUIT) == signal.SIG_IGN:
+    signal.signal(signal.SIGQUIT, signal.SIG_DFL)
 
 # The supervising process adopts orphaned test descendants, not pytest itself.
 # It can reap their zombies without changing pytest subprocess wait semantics.
