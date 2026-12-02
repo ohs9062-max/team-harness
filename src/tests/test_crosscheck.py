@@ -648,3 +648,37 @@ def test_adopt_original_task_is_readable_and_launches(
     assert not (worker / "LAUNCH_FAILED").exists()
     assert (worker / "source/original-task.md").read_text() == original
     assert (worker / "worker.pid").exists()
+
+
+@pytest.mark.parametrize("two", [False, True])
+def test_adopt_brief_requires_execution_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, two: bool
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.md").write_text("Run the test")
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "original").write_text("source")
+    monkeypatch.setenv("TH_NO_DAEMON", "1")
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
+    monkeypatch.setattr(
+        cc.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 0, "", ""),
+    )
+    args = argparse.Namespace(
+        folder=str(task), claim="claim", source=[str(source)], two=two, worker="codex"
+    )
+    assert cc.adopt(args) == 0
+    for name in cc.NAMES if two else ["terra"]:
+        brief = (task / ".th_adopt" / name / "task.md").read_text()
+        for required in (
+            "직접 실행",
+            "$ 명령",
+            "mktemp -d",
+            "bash scripts/th-test.sh",
+            "INSUFFICIENT_EVIDENCE",
+            "40줄",
+        ):
+            assert required in brief

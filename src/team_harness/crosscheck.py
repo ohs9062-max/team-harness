@@ -175,6 +175,8 @@ allow_paths:
 ## 검토 방법
 원본에서 직접 반례, 논리 오류, 누락 조건과 인과관계를 조사하고 증거 선별 누락 여부를 살펴라. 수치는 직접 계산하라. 반례가 없다는 이유만으로 PASS하지 않는다.
 
+결론·원문·REPORT에 재현 또는 테스트 명령이 있으면 저장소 밖 `mktemp -d`로 만든 HOME을 사용하는 격리 환경에서 직접 실행한다. 맨 `uv run pytest`는 금지하며 `bash scripts/th-test.sh`를 사용한다. VERDICT.md에 `$ 명령` 줄과 통과 수·rc 등 출력 핵심만 인용한다. 실행하지 못하면 이유를 적고 PASS 대신 INSUFFICIENT_EVIDENCE로 판정한다.
+
 ## 기대 산출물
 - `VERDICT.md`: 근거로 뒷받침되는 사실, 근거가 부족한 주장, 실제로 발견한 반례, 추가 확인이 필요한 항목, 증거 선별 누락 여부 순으로 작성한다. 마지막 비어 있지 않은 줄은 정확히 VERDICT: PASS, VERDICT: FAIL, VERDICT: INSUFFICIENT_EVIDENCE 중 하나다.
 
@@ -290,6 +292,8 @@ allow_paths:
 
 ## 원본 위치
 {sources}
+
+결론·원문·REPORT에 재현 또는 테스트 명령이 있으면 저장소 밖 `mktemp -d`로 만든 HOME을 사용하는 격리 환경에서 직접 실행한다. 맨 `uv run pytest`는 금지하며 `bash scripts/th-test.sh`를 사용한다. VERDICT.md에 `$ 명령` 줄과 통과 수·rc 등 출력 핵심만 인용한다. 실행하지 못하면 이유를 적고 PASS 대신 INSUFFICIENT_EVIDENCE로 판정한다.
 
 ## 기대 산출물
 - VERDICT.md는 40줄 이내이며 마지막 두 줄을 다음 형식으로 쓴다. 마지막 줄은 PASS, FAIL, INSUFFICIENT_EVIDENCE 중 하나만 선택한다.
