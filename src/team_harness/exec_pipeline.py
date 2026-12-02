@@ -338,6 +338,8 @@ def _repeat(event: ExecEvent) -> StageResult:
 
 
 def _observed_verify(event: ExecEvent) -> StageResult:
+    if event.route == "git_hook":
+        return StageResult("observed_verify", 0, "git hook has no task to verify")
     if event.route in {"path_shim", "claude_hook", "th_launch", "th_job_start"}:
         return StageResult("observed_verify", 0, "registered task handled by watchd")
 

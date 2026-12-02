@@ -61,7 +61,7 @@
 |---|---|---|---|
 | K47 | 기한 안에 DONE을 남긴 뒤 기한 후 VERDICT.md만 수정해도 PASS로 채택 가능 | `src/team_harness/crosscheck.py` evaluate(DONE mtime만 사용), `_outputs/k_crosscheck_timeout_20261202/.th_adopt/agy/VERDICT.md` | 알려진 한계 — 후속: max(DONE, VERDICT.md) mtime |
 | K46 | 기한 내 완료된 검증이 나중에 조회되면 시간 초과로 채택 보류 | `src/team_harness/crosscheck.py` | DONE 수정 시각으로 완료 기한 판정; 미완료는 현재 시각 사용 |
-| K45 | git hook 경로가 세션 경로로 알림에 기록되어 waiter 없는 미확인 사건이 누적될 수 있음 | `launch_pipeline.py:134-136`, `exec_pipeline.py:340-346`, `observed_verify.py:23-28`, `observation_events.py:83-103`, `status.py:610-645` | 알려진 한계 — 라우팅 유지, ths의 미수신 줄만 숨김 |
+| K45 | git hook 경로의 판독 불가 알림과 미확인 사건 누적 | `launch_pipeline.py`, `exec_pipeline.py` | 해결 — git hook은 pre/post 장부를 유지하고 관찰 검수 및 알림을 생략 |
 | K31 | 부분 설치 시 명령 미실행 | `_outputs/p2_review_20261127/sol/REPORT.md #1` | 알려진 한계, 후속 |
 | K32 | PID에 보낸 INT/QUIT 무시 | `_outputs/p2_review_20261127/sol/REPORT.md #2` | 알려진 한계, 후속 |
 | K33 | 잠금 무제한 대기 | `_outputs/p2_review_20261127/sol/REPORT.md #3; carbon/REPORT.md #2` | 알려진 한계, 후속 |
