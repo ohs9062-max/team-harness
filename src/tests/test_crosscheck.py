@@ -676,8 +676,9 @@ def test_adopt_brief_requires_execution_evidence(
         for required in (
             "직접 실행",
             "$ 명령",
-            "mktemp -d",
-            "bash scripts/th-test.sh",
+            "대상 저장소의 AGENTS.md/CLAUDE.md 규칙을 따른다",
+            "예: team-harness는 `bash scripts/th-test.sh`",
+            "실제 사용자 상태(HOME·inbox·DB)를 바꾸는 명령은 격리 환경에서만 실행",
             "INSUFFICIENT_EVIDENCE",
             "40줄",
         ):

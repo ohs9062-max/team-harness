@@ -4,7 +4,7 @@
 
 검증자는 작업의 `task.md` 원문과 결론, 작업 폴더의 산출물과 원본을 살펴보고 스스로 판정 기준을 세운다. 원본은 기본적으로 작업 폴더가 속한 Git 저장소이며 `--source 경로...`로 지정할 수 있다. 필요한 파일과 구간만 읽고 15분, 문맥 60,000 토큰 이내로 검토한다. 결과는 40줄 이내로 쓰며 끝 두 줄에 반례 한 줄과 PASS, FAIL 또는 INSUFFICIENT_EVIDENCE를 기록한다.
 
-결론·원문·REPORT의 재현·테스트 명령은 저장소 밖 임시 HOME에서 직접 실행하고 명령과 출력 핵심을 40줄 안에 인용하며, 실행하지 못하면 이유를 기록하고 INSUFFICIENT_EVIDENCE로 판정한다.
+결론·원문·REPORT에 재현 또는 테스트 명령이 있으면 직접 실행한다. 실행 방법·격리 방식은 대상 저장소의 AGENTS.md/CLAUDE.md 규칙을 따른다(예: team-harness는 `bash scripts/th-test.sh`, 맨 `uv run pytest` 금지). 실제 사용자 상태(HOME·inbox·DB)를 바꾸는 명령은 격리 환경에서만 실행한다. VERDICT.md에 `$ 명령` 줄과 통과 수·rc 등 출력 핵심만 인용하고, 실행하지 못하면 이유를 적고 PASS 대신 INSUFFICIENT_EVIDENCE로 판정한다.
 
 완료되면 감시기가 결과를 합산해 inbox에 `채택 검증 PASS|FAIL|보류 — 결론 — 반례: ...` 한 줄을 보낸다. FAIL이나 보류라면 검증자의 VERDICT.md를 열어 상세 근거를 살펴본다. 작업 폴더의 `.th_adopt/CROSSCHECK.md`에도 결과가 기록된다. 검증 중 산출물이나 원본이 바뀌거나 실행에 실패하면 보류한다. 실행은 기존 th-launch 예산과 동시 실행 제한을 따른다.
 
