@@ -169,6 +169,5 @@ def execute_direct(task: str | Path, argv: list[str], root: Path | None = None) 
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
-    rc = 128 - rc if rc < 0 else rc
-    _record(task, rc, "-")
+    _record(task, 128 - rc if rc < 0 else rc, "-")
     return rc

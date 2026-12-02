@@ -66,6 +66,54 @@ def test_passthrough_and_observation(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGKILL])
+def test_direct_signal_status_and_post(tmp_path: Path, signum: int) -> None:
+    import json
+
+    env, _ = setup_cli(tmp_path)
+    env.pop("TH_ROLE", None)
+    env.pop("TH_JOB_TASK", None)
+    env.update(TH_NO_DAEMON="1", TH_NO_MAINTENANCE="1", TH_SHIM_QUIET="1")
+    fake = tmp_path / "bin/codex"
+    fake.write_text(f"#!/bin/sh\nkill -{signum} $$\n")
+    proc = run(env, "codex", "exec", "test")
+    assert proc.returncode == -signum
+    tasks = list((tmp_path / "watch/shim-jobs").iterdir())
+    assert len(tasks) == 1
+    assert (tasks[0] / "exit_code").read_text().strip() == str(128 + signum)
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "watch/exec_pipeline.jsonl").read_text().splitlines()
+    ]
+    post = [item for item in records if item["phase"] == "post"]
+    assert len(post) == 1
+    assert post[0]["event"]["exit_code"] == 128 + signum
+
+
+def test_direct_sigint_stops_bash_loop(tmp_path: Path) -> None:
+    env, _ = setup_cli(tmp_path)
+    env.pop("TH_ROLE", None)
+    env.pop("TH_JOB_TASK", None)
+    env.update(TH_NO_DAEMON="1", TH_NO_MAINTENANCE="1", TH_SHIM_QUIET="1")
+    fake = tmp_path / "bin/codex"
+    fake.write_text(
+        "#!/usr/bin/python3\nimport os, signal\n"
+        "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+        "os.killpg(os.getpgrp(), signal.SIGINT)\n"
+    )
+    proc = subprocess.run(
+        ["bash", "-c", "for i in 1 2 3; do codex exec test; echo after $i; done"],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        start_new_session=True,
+        check=False,
+    )
+    assert proc.returncode == -signal.SIGINT
+    assert proc.stdout == ""
+
+
 def test_failure_and_missing_binary(tmp_path: Path) -> None:
     env, _ = setup_cli(tmp_path)
     env["TH_WATCH_DIR"] = str(tmp_path / "bin" / "codex" / "no")
@@ -528,10 +576,12 @@ def test_direct_executor_tty_and_ctrl_c(tmp_path: Path) -> None:
             os.close(fd)
         assert b"fd0_tty=True" in output and b"fd1_tty=True" in output
         assert b"fd2_tty=True" in output and b"controlling_tty=yes" in output
-        expected = 130 if b"ready" in output else 7
+        expected = -signal.SIGINT if b"ready" in output else 7
         assert os.waitstatus_to_exitcode(status) == expected
         task = Path((tmp_path / "watch/tasks.txt").read_text().splitlines()[-1])
-        assert (task / "exit_code").read_text().strip() == str(expected)
+        assert (task / "exit_code").read_text().strip() == str(
+            128 - expected if expected < 0 else expected
+        )
         assert (task / "FAILED").exists() and (task / "job.pid").exists()
 
 
@@ -542,7 +592,7 @@ def test_direct_child_signal_exit_code(tmp_path: Path) -> None:
     env["TH_NO_DAEMON"] = "1"
     (tmp_path / "bin/codex").write_text("#!/bin/sh\nkill -TERM $$\n")
     result = run(env, "codex", "exec", "-")
-    assert result.returncode == 143
+    assert result.returncode == -signal.SIGTERM
     task = Path((tmp_path / "watch/tasks.txt").read_text().splitlines()[-1])
     assert (task / "exit_code").read_text().strip() == "143"
     assert (task / "FAILED").exists()

@@ -67,7 +67,7 @@
 | K31 | 부분 설치 시 명령 미실행 | `_outputs/p2_review_20261127/sol/REPORT.md #1` | 알려진 한계, 후속 |
 | K32 | PID에 보낸 INT/QUIT 무시 | `_outputs/p2_review_20261127/sol/REPORT.md #2` | 알려진 한계, 후속 |
 | K33 | 잠금 무제한 대기 | `_outputs/p2_review_20261127/sol/REPORT.md #3; carbon/REPORT.md #2` | 알려진 한계, 후속 |
-| K34 | 신호 사망을 128+n 종료 코드로 보고 | `_outputs/p2_review_20261127/carbon/REPORT.md #4` | 알려진 한계, 후속 |
+| K34 | 신호 사망을 128+n 종료 코드로 보고 | `_outputs/p2_review_20261127/carbon/REPORT.md #4` | 수정: 기록 후 동일 신호로 종료 |
 | K35 | owner를 cwd 상위 .git으로 잡아 임시 실행 알림 유입 | `_outputs/p2_review_20261127/carbon/REPORT.md #1; sol/REPORT.md #8` | 알려진 한계, 후속 |
 | K36 | FAILED 미은퇴 | `_outputs/p2_review_20261127/carbon/REPORT.md #8` | 알려진 한계, 후속 |
 | K37 | 비대화 판정 5곳 불일치 | `_outputs/p2_review_20261127/carbon/REPORT.md #6; sol/REPORT.md #12` | 알려진 한계, 후속 |

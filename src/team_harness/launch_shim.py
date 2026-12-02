@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shutil
+import signal
 import sys
 
 
@@ -218,7 +219,7 @@ def wrap_direct() -> None:
             print(f"[th] {warning}", file=sys.stderr)
     os.environ["TH_SHIM_DEPTH"] = str(event.depth)
     rc = execute_direct(task, [real, *args])
-    event.exit_code = rc
+    event.exit_code = 128 - rc if rc < 0 else rc
     event.ended_at = datetime.now(UTC).isoformat()
     event.output_paths = []
     try:
@@ -228,4 +229,10 @@ def wrap_direct() -> None:
             f"th execution fail-open: post failed ({type(exc).__name__}: {exc})",
             file=sys.stderr,
         )
+    if rc < 0:
+        signum = -rc
+        if signum not in (signal.SIGKILL, signal.SIGSTOP):
+            signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+        rc = 128 + signum
     raise SystemExit(rc)
