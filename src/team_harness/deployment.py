@@ -483,7 +483,9 @@ def worktrees(root: Path) -> list[Path]:
     ]
 
 
-def excluded_worktree(path: Path) -> str:
+def excluded_worktree(path: Path, main_worktree: Path) -> str:
+    if path.resolve().is_relative_to((main_worktree / "_outputs").resolve()):
+        return "task worktree; preserved as evidence"
     if ".th_docs" in path.parts:
         return "documentation migration artifact; preserved for inspection"
     return ""
@@ -491,8 +493,9 @@ def excluded_worktree(path: Path) -> str:
 
 def sync_worktrees(root: Path, revision: str) -> list[dict[str, str]]:
     results = []
-    for path in worktrees(root):
-        if reason := excluded_worktree(path):
+    paths = worktrees(root)
+    for path in paths:
+        if reason := excluded_worktree(path, paths[0]):
             results.append({"path": str(path), "state": "excluded", "reason": reason})
             continue
         head = git(path, "rev-parse", "HEAD").stdout.strip()
@@ -708,9 +711,10 @@ def status(home: Path | None = None) -> dict:
     data["source_dirty"] = source_dirty
     data["source_head"] = git(source, "rev-parse", "HEAD").stdout.strip()
     data["source_matches_deployment"] = data["source_head"] == data["revision"]
+    main_worktree = worktrees(source)[0] if data.get("worktrees") else source
     for row in data.get("worktrees", []):
         path = Path(row["path"])
-        if reason := excluded_worktree(path):
+        if reason := excluded_worktree(path, main_worktree):
             row.update(state="excluded", reason=reason)
             for field in (
                 "head",

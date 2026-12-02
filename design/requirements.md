@@ -59,6 +59,7 @@
 
 | # | 내용 | 근거 | 상태 |
 |---|---|---|---|
+| K50 | 작업 산출물 worktree가 배포 동기화에서 변경되거나 blocked로 보고됨 | `src/team_harness/deployment.py` | 해결 — 주 worktree의 `_outputs` 아래 worktree를 증거로 보존하고 동기화와 상태 문제 판정에서 제외 |
 | K48 | 보관 후 이전 경로의 종료 워커에 관찰 종료 알림 발생 | `state_index.py`, `observation_events.py` | 해결 — 보관 로그로 등록 경로와 종료 시각 확인 |
 | K49 | 채택 검증자가 재현·테스트 명령을 실행하지 않고 로그만으로 판정할 수 있음 | `src/team_harness/crosscheck.py` 검증 지시문 | 해결 — 격리 실행과 VERDICT 실행 증거를 요구하고 미실행 시 보류 |
 | K47 | 기한 안에 DONE을 남긴 뒤 기한 후 VERDICT.md만 수정해도 PASS로 채택 가능 | `src/team_harness/crosscheck.py`, `_outputs/k_crosscheck_timeout_20261202/.th_adopt/agy/VERDICT.md` | 해결 — DONE과 VERDICT.md 중 늦은 수정 시각으로 기한 판정 |

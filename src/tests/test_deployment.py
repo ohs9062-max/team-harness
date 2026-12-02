@@ -615,3 +615,58 @@ def test_agy_hook_preserves_other_hooks_and_is_idempotent(tmp_path: Path):
     dp.install_hooks(root, home)
     assert settings.read_text() == first
     assert untouched.read_text() == '{"keep": true}\n'
+
+
+def test_task_worktrees_are_preserved_and_excluded_from_status(tmp_path: Path):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    repository = tmp_path / "repo"
+    subprocess.run(["git", "clone", "-q", str(remote), str(repository)], check=True)
+    git(repository, "checkout", "-qb", "main")
+    git(repository, "config", "user.name", "test")
+    git(repository, "config", "user.email", "test@example.invalid")
+    (repository / "tracked").write_text("base\n")
+    git(repository, "add", "tracked")
+    git(repository, "commit", "-qm", "base")
+    git(repository, "push", "-q", "-u", "origin", "main")
+    coordinator = tmp_path / "coordinator"
+    task = repository / "_outputs/x/wt"
+    archived = repository / "_outputs/_archive/y/wt"
+    for branch, path in (("coord", coordinator), ("task", task), ("archive", archived)):
+        git(repository, "worktree", "add", "-qb", branch, str(path))
+    (archived / "branch").write_text("diverged\n")
+    git(archived, "add", "branch")
+    git(archived, "commit", "-qm", "diverged")
+    before = {str(path): git(path, "rev-parse", "HEAD") for path in (task, archived)}
+    (repository / "tracked").write_text("updated\n")
+    git(repository, "commit", "-qam", "update")
+    git(repository, "push", "-q")
+    revision = git(repository, "rev-parse", "HEAD")
+    rows = {row["path"]: row for row in dp.sync_worktrees(repository, revision)}
+    assert rows[str(coordinator)]["state"] == "updated"
+    for path in (task, archived):
+        assert rows[str(path)]["state"] == "excluded"
+        assert rows[str(path)]["reason"] == "task worktree; preserved as evidence"
+        assert git(path, "rev-parse", "HEAD") == before[str(path)]
+    home = tmp_path / "home"
+    manifest = home / ".team-harness/deployment.json"
+    manifest.parent.mkdir(parents=True)
+    rows[str(task)]["state"] = "blocked"
+    rows[str(archived)]["state"] = "blocked"
+    manifest.write_text(
+        json.dumps(
+            {
+                "source": str(coordinator),
+                "revision": revision,
+                "files": {},
+                "worktrees": list(rows.values()),
+            }
+        )
+    )
+    state = dp.status(home)
+    status_rows = {row["path"]: row for row in state["worktrees"]}
+    assert all(
+        status_rows[str(path)]["state"] == "excluded" for path in (task, archived)
+    )
+    assert state["state"] == "current"
+    assert state["drift"] == []
