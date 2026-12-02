@@ -736,3 +736,66 @@ def test_adopt_retries_finished_but_preserves_running_and_receipt(
     (folder / "adoption.json").write_text("{}")
     with pytest.raises(ValueError, match="기존 채택 검증"):
         cc.adopt(args)
+
+
+@pytest.mark.parametrize("first_unavailable", [False, True])
+def test_adopt_two_finished_verifications_cap_and_approval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    first_unavailable: bool,
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.md").write_text("task")
+    source = tmp_path / "source"
+    source.write_text("source")
+    owner = tmp_path / "owner"
+    (owner / ".claude").mkdir(parents=True)
+    monkeypatch.setenv("TH_WORKSPACE", str(owner))
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
+    monkeypatch.setattr(
+        cc.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    args = argparse.Namespace(
+        folder=str(task), claim="claim", source=[str(source)], two=False, worker="agy"
+    )
+    for verdict in ("FAIL", "INSUFFICIENT_EVIDENCE"):
+        assert cc.adopt(args) == 0
+        own = task / ".th_adopt/agy"
+        (own / "DONE").write_text("done")
+        (own / "VERDICT.md").write_text(f"반례: 확인\nVERDICT: {verdict}\n")
+        (task / "REPORT.md").write_text(verdict)
+    if first_unavailable:
+        (task / ".th_adopt.prev-1/agy/LAUNCH_FAILED").write_text("failed")
+        assert cc.adopt(args) == 0
+        assert not (owner / ".claude/inbox.md").exists()
+    else:
+        before = {
+            str(p.relative_to(task)): p.read_bytes()
+            for p in task.rglob("*")
+            if p.is_file()
+        }
+        assert cc.adopt(args) == 2
+        assert before == {
+            str(p.relative_to(task)): p.read_bytes()
+            for p in task.rglob("*")
+            if p.is_file()
+        }
+        assert "2회 상한" in capsys.readouterr().err
+        assert len((owner / ".claude/inbox.md").read_text().splitlines()) == 1
+        args.user_approved = "사용자 승인"
+        assert cc.adopt(args) == 0
+        assert cc.load(task / ".th_adopt")["user_approved"] == "사용자 승인"
+
+
+def test_adopt_history_ignores_verdict_without_done(tmp_path: Path) -> None:
+    folder = tmp_path / ".th_adopt"
+    own = folder / "terra"
+    own.mkdir(parents=True)
+    (folder / "crosscheck.json").write_text('{"mode": "adopt", "names": ["terra"]}')
+    (own / "VERDICT.md").write_text("반례: 확인\nVERDICT: FAIL\n")
+    (own / "worker.pid").write_text("-1")
+    assert cc.adopt_history(tmp_path) == []

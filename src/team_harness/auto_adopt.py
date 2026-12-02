@@ -114,7 +114,7 @@ def run(task: Path, owner: str, session: str) -> None:
     claim = f"작업 {task_key(task)}의 REPORT 결론(결과 {code})이 원본 코드·로그로 뒷받침된다 | REPORT 첫 5줄: {quote}"
     source = read_text(task / ".th_worktree").strip()
     try:
-        adopt(
+        result = adopt(
             argparse.Namespace(
                 folder=str(task),
                 claim=claim,
@@ -125,7 +125,10 @@ def run(task: Path, owner: str, session: str) -> None:
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         _append(owner, session, f"자동 독립 검증 시작 실패 — {task}: {exc}")
         return
-    _append(owner, session, f"자동 독립 검증 시작 — {task / '.th_adopt'} (결과 {code})")
+    if result == 0:
+        _append(
+            owner, session, f"자동 독립 검증 시작 — {task / '.th_adopt'} (결과 {code})"
+        )
 
 
 if __name__ == "__main__":

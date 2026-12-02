@@ -74,6 +74,21 @@ def test_report_failure_automatically_adopts_once(completed: Path) -> None:
     assert inbox.count("자동 독립 검증 시작 —") == 1
 
 
+def test_cap_requests_user_decision_without_start_notice(completed: Path) -> None:
+    for number in (1, 2):
+        folder = completed / f".th_adopt.prev-{number}"
+        verifier = folder / "terra"
+        verifier.mkdir(parents=True)
+        (folder / "crosscheck.json").write_text('{"mode": "adopt", "names": ["terra"]}')
+        (verifier / "DONE").write_text("done")
+        (verifier / "VERDICT.md").write_text("반례: 확인\nVERDICT: FAIL\n")
+    post(completed)
+    inbox = (completed.parent / ".claude/inbox.md").read_text()
+    assert inbox.count("채택 판단 요청 — 사용자") == 1
+    assert "자동 독립 검증 시작 —" not in inbox
+    assert not (completed / ".th_adopt").exists()
+
+
 @pytest.mark.parametrize(
     "case",
     [

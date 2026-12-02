@@ -20,7 +20,9 @@ import subprocess
 import sys
 
 from team_harness.agent_models import AGY_DEFAULT_MODEL
+from team_harness.observation_events import _append
 from team_harness.observation_events import coordinator_workspace
+from team_harness.session_route import th_session_key
 
 if __package__:
     from .adoption_gate import record_receipt
@@ -376,6 +378,34 @@ def crosscheck_owner(task: Path) -> str:
     return resolved
 
 
+def adopt_history(task: Path) -> list[tuple[str, str]]:
+    history = []
+    folders = sorted(
+        p
+        for p in task.iterdir()
+        if re.fullmatch(r"\.th_adopt\.prev-[1-9][0-9]*", p.name)
+    )
+    folders.append(task / ".th_adopt")
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        try:
+            data = load(folder)
+            verdicts = []
+            for name in data.get("names", NAMES):
+                own = folder / name
+                if (own / "LAUNCH_FAILED").exists() or not (own / "DONE").is_file():
+                    continue
+                verdict = read_verdict(own, adopted=data.get("mode") == "adopt")
+                if verdict:
+                    verdicts.append(verdict[0])
+            if verdicts:
+                history.append((folder.name, "/".join(verdicts)))
+        except (OSError, ValueError, KeyError, TypeError, UnicodeError, OverflowError):
+            continue
+    return history
+
+
 def adopt(args: argparse.Namespace) -> int:
     task = Path(args.folder).expanduser().resolve()
     task_text = (task / "task.md").read_text(encoding="utf-8")
@@ -392,6 +422,21 @@ def adopt(args: argparse.Namespace) -> int:
         ).strip()
         sources = [Path(root).resolve()]
     folder = task / ".th_adopt"
+    history = adopt_history(task)
+    approval = getattr(args, "user_approved", None)
+    if approval is not None and not approval.strip():
+        raise ValueError("--user-approved에는 사용자 승인 내용이 필요합니다")
+    if len(history) >= 2 and not approval:
+        detail = ", ".join(f"{name}: {verdict}" for name, verdict in history)
+        _append(
+            crosscheck_owner(task),
+            th_session_key(os.environ) or "default",
+            f"채택 판단 요청 — 사용자 | {task} | 판정 이력: {detail}",
+        )
+        print(
+            f"같은 작업 독립 검증 2회 상한 — 사용자 판단 필요: {task}", file=sys.stderr
+        )
+        return 2
     if folder.exists():
         try:
             previous = load(folder)
@@ -469,6 +514,8 @@ def adopt(args: argparse.Namespace) -> int:
             ),
         },
     }
+    if approval is not None:
+        data["user_approved"] = approval
     folder.mkdir()
     for name in names:
         own = folder / name
@@ -1017,6 +1064,7 @@ def main() -> int:
     p.add_argument("--source", nargs="+", action="extend", default=[])
     p.add_argument("--two", action="store_true")
     p.add_argument("--worker", choices=("codex", "agy"), default="codex")
+    p.add_argument("--user-approved")
     p = sub.add_parser("verdict")
     p.add_argument("folder")
     p = sub.add_parser("notify")
