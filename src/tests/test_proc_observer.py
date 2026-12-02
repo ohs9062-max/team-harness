@@ -15,6 +15,35 @@ from tests.observer_test_support import bounded_observer
 from tests.observer_test_support import external_ancestors
 
 
+@pytest.mark.parametrize(
+    ("boundary", "expected"),
+    [(None, True), ("12", False), ("13", False), ("99", True), ("invalid", True)],
+)
+def test_ancestor_command_boundary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    boundary: str | None,
+    expected: bool,
+) -> None:
+    for pid, parent, command in (
+        (11, 12, "inner"),
+        (12, 13, "boundary"),
+        (13, 1, "target"),
+    ):
+        proc = tmp_path / str(pid)
+        proc.mkdir()
+        (proc / "cmdline").write_bytes(command.encode() + b"\0")
+        (proc / "stat").write_text(f"{pid} (test) S {parent} 0")
+    monkeypatch.setattr(proc_observer, "Path", lambda _: tmp_path)
+    monkeypatch.setattr(proc_observer.os, "getppid", lambda: 11)
+    if boundary is None:
+        monkeypatch.delenv("TH_ANCESTRY_BOUNDARY", raising=False)
+    else:
+        monkeypatch.setenv("TH_ANCESTRY_BOUNDARY", boundary)
+    assert proc_observer.has_ancestor_command("target") is expected
+    assert proc_observer.has_ancestor_command("inner")
+
+
 @pytest.fixture(autouse=True)
 def isolate_observer_ancestry(monkeypatch: pytest.MonkeyPatch) -> set[int]:
     excluded = external_ancestors()

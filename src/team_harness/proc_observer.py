@@ -36,8 +36,11 @@ def _task(path: str) -> str | None:
 def has_ancestor_command(name: str) -> bool:
     """Check process ancestry without reading or modifying process state."""
     pid = os.getppid()
+    boundary = os.environ.get("TH_ANCESTRY_BOUNDARY", "")
     seen: set[int] = set()
     while pid > 1 and pid not in seen:
+        if str(pid) == boundary:
+            break
         seen.add(pid)
         try:
             base = Path("/proc") / str(pid)
