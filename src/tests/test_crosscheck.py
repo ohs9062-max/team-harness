@@ -708,6 +708,7 @@ def test_adopt_retries_finished_but_preserves_running_and_receipt(
     folder = task / ".th_adopt"
     (folder / "agy/DONE").write_text("done")
     (folder / "agy/VERDICT.md").write_text("반례: 실패\nVERDICT: FAIL\n")
+    (folder / "agy/worker.pid").write_text("-1")
     before = {
         str(p.relative_to(folder)): p.read_bytes()
         for p in folder.rglob("*")
@@ -723,8 +724,14 @@ def test_adopt_retries_finished_but_preserves_running_and_receipt(
     assert (folder / "crosscheck.json").is_file()
     assert str(archived) in capsys.readouterr().err
     (folder / "agy/worker.pid").write_text(str(os.getpid()))
+    (task / "task.md").write_text("changed")
+    results, pending = cc.evaluate(folder, cc.load(folder))
+    assert results["agy"][0] == "UNAVAILABLE"
+    assert not pending
     with pytest.raises(ValueError, match="기존 채택 검증"):
         cc.adopt(args)
+    assert folder.is_dir()
+    assert not (task / ".th_adopt.prev-2").exists()
     (folder / "agy/worker.pid").unlink()
     (folder / "adoption.json").write_text("{}")
     with pytest.raises(ValueError, match="기존 채택 검증"):

@@ -397,6 +397,10 @@ def adopt(args: argparse.Namespace) -> int:
             previous = load(folder)
             blocked = (folder / "adoption.json").exists() or previous.get("launching")
             if not blocked:
+                blocked = any(
+                    alive(folder / name / "worker.pid") for name in previous["names"]
+                )
+            if not blocked:
                 _, blocked = evaluate(folder, previous)
         except (OSError, ValueError, KeyError, TypeError):
             blocked = True
