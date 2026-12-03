@@ -996,3 +996,23 @@ run/repl 도구, protocol 역할 실행기와 SDK에서 공통으로 사용하�
 | th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 없음(워커 제외, 코디의 실행은 hook) | 없음(감시) | 없음(전용 journal 후속) | 없음(워커) | 없음(라이브러리) | 없음(비대화 워커) | PreToolUse Bash/Write/Edit와 SessionStart | PreToolUse Bash | run_command | 없음(실행 전 hook 담당) | 직접 연 Claude/Codex/agy 세션의 전역 hook |
+
+## TH-D65. 작업 종료 결론의 독립 검증을 공통 함수로 자동 발동한다 (K55)
+
+watchd의 등록 작업 종료 사건(직접 등록 job-only 종료 포함)과 exec_pipeline에서 `git_hook`, `path_shim`, `claude_hook`, `th_launch`, `th_job_start`가 아닌 route의 작업 post(관찰 검수 단계 뒤, 예: `spawner` 및 관찰 이벤트의 session 또는 빈 route)는 `auto_adopt.launch`를 호출한다(작업 경로가 있을 때; `src/team_harness/exec_pipeline.py:129`, `:396`; `src/team_harness/observation_events.py:302`; `src/team_harness/agents/spawner.py:215`). REPORT가 있고 result_guard.task_code가 2이거나 task.md front matter가 experiment이고 결과가 0/2이면, task_key·판정 코드·REPORT 첫 5줄을 한 줄 주장으로 만들어 기존 crosscheck.adopt 기본 codex terra 1명을 별도 프로세스에서 시작한다. 등록 경로의 post는 watchd에 위임하여 조기 실행을 피하며, 배타 생성 `.th_auto_adopt` 표식은 같은 작업의 자동 시작을 한 번으로 제한한다. 기존 `.th_adopt`, STOPPED_BY_USER, 관찰 검수 비활성화, 검증자 하위 작업과 ship_ 작업은 제외하고 TH_AUTO_ADOPT=0으로 끈다. codex 쿼터 잠금은 시작 표식을 소비하지 않고 별도 표식으로 대기 알림을 한 번 남긴다(정기 재시도는 이 단위 밖). 자식 시작 직후 중단·쿼터도 재확인하며, 시작 실패는 inbox에 알리고 자동 재실행하지 않는다. 시작 알림은 소유 inbox에 한 줄 추가하며 세션이 없으면 명시적 broadcast를 사용한다. 검증 결과는 기존 watchd 채택 검증 알림을 재사용한다.
+
+### 적용 경로:
+
+| th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | git hook | th 밖(직접 실행) |
+|---|---|---|---|---|---|---|---|---|---|
+| `th_launch` 등록 작업 → watchd 종료 처리에서 공통 launch (`scripts/th-watchd.sh:169`, `:238`; `scripts/th-watch-lib.sh:484`) | 종료 사건 및 직접 등록 job-only 종료 → 공통 launch (`scripts/th-watchd.sh:238`; `scripts/th-watch-lib.sh:484`, `:603`) | `spawner` 작업 post → 공통 launch (`src/team_harness/agents/spawner.py:215`, `:331`; `src/team_harness/exec_pipeline.py:129`, `:396`) | `spawner` 작업 post → 공통 launch (`src/team_harness/protocol/mode_c.py:437`; `src/team_harness/agents/spawner.py:215`, `:331`) | `spawner` 작업 post → 공통 launch (`src/team_harness/tools/agent_tools.py:1477`; `src/team_harness/agents/spawner.py:215`, `:331`) | `path_shim` 등록 작업 → watchd 종료 처리에서 공통 launch (`src/team_harness/launch_shim.py:205`, `:226`; `scripts/th-watchd.sh:238`; `scripts/th-watch-lib.sh:484`) | `claude_hook` 등록 작업 → watchd 종료 처리에서 공통 launch (`scripts/hooks/th-exec-pipeline.py:133`; `src/team_harness/exec_pipeline.py:396`; `scripts/th-watchd.sh:238`) | 별도 Codex hook 자동 호출 없음; 등록 작업은 watchd 종료 처리, 관찰 이벤트는 session 또는 빈 route의 post (`src/team_harness/observation_events.py:302`, `:305`; `src/team_harness/exec_pipeline.py:396`) | 없음: `git_hook` 제외 (`src/team_harness/exec_pipeline.py:397`) | th-launch 없이 PATH shim 가짜 codex 직접 실행 → shim이 작업 등록 → watchd 종료 처리 → 공통 launch (`src/team_harness/launch_shim.py:205`, `:210`; `scripts/th-watchd.sh:238`; `scripts/th-watch-lib.sh:484`) |
+
+## TH-D66. 같은 작업 폴더의 독립 검증 횟수 상한
+
+adopt는 보존된 검증과 현재 검증에서 실행 실패가 아닌 검증자의 DONE과 형식에 맞는 기록된 판정이 있는 폴더를 세고, 2회 이상이면 사용자 승인 내용이 없는 새 검증을 거부하고 inbox에 판단을 요청한다. 원본 변경이나 시간 초과에 따른 증거 유효성 판정은 횟수에 영향을 주지 않는다. 명시적 `--user-approved` 내용은 새 manifest에 기록한다.
+
+### 적용 경로:
+
+| th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | git hook | th 밖(직접 실행) |
+|---|---|---|---|---|---|---|---|---|---|
+| 검증 시작 경로 아님 | K55 자동 검증에서 adopt 호출 | 검증 시작 경로 아님 | 검증 시작 경로 아님 | 검증 시작 경로 아님 | K55 자동 검증에서 adopt 호출 | 검증 시작 경로 아님 | 검증 시작 경로 아님 | pre-push 영수증 확인 | 셸에서 crosscheck adopt 직접 실행 시 동일하게 적용 |

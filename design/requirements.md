@@ -51,9 +51,9 @@
 | R10 | 자동 재시도 실패 알림 작업·종류·사유 기준 1회 | **main 반영** | `scripts/th-watch-lib.sh` |
 | R10 | 검수 실패 알림에 FAIL 항목의 원인 표시 | **main 반영** | `scripts/th-watchd.sh` |
 | R3 | REPORT 첫 줄·저널 결정 줄 정확 형식 판정(0=성공·1=보류·2=실패, 누락·오형식=1) | **main 반영** | `03ce156` (`src/team_harness/result_guard.py`) |
-| R1 일부 | 결과 2 REPORT·결과 0/2 실험 종료의 자동 독립 검증 연결(K55, TH-D64): watchd·관찰 post가 공통 auto_adopt 호출; 단순 FAILED 제외, 1회 표식·중단/ship/검증자 제외·TH_AUTO_ADOPT=0; 쿼터 잠금은 대기 알림(정기 재시도는 후속) | K55 구현·격리 재현 | auto_adopt.py, result_guard.py, exec_pipeline.py, th-watchd.sh |
+| R1 일부 | 결과 2 REPORT·결과 0/2 실험 종료의 자동 독립 검증 연결(K55, TH-D65): watchd·관찰 post가 공통 auto_adopt 호출; 단순 FAILED 제외, 1회 표식·중단/ship/검증자 제외·TH_AUTO_ADOPT=0; 쿼터 잠금은 대기 알림(정기 재시도는 후속) | K55 구현·격리 재현 | auto_adopt.py, result_guard.py, exec_pipeline.py, th-watchd.sh |
 | R1 일부 | 실험 지시서 `## 입력 반영`·`## 대조군` 필수(TH_BRIEF_OK로 우회 불가) | 통합 커밋(미반영) | `src/team_harness/brief_check.py` |
-| R5 | 같은 작업 폴더의 완료 판정 2회 상한(K56). 3번째는 사용자 승인 내용이 없으면 rc=2와 판단 요청 알림 | **main 반영** | `d7224a7` (`src/team_harness/crosscheck.py`) |
+| R5 | 같은 작업 폴더의 완료 판정 2회 상한(K56, TH-D66). 3번째는 사용자 승인 내용이 없으면 rc=2와 판단 요청 알림 | **main 반영** | `d7224a7` (`src/team_harness/crosscheck.py`) |
 | R6 일부 | 새 TH-D 결정 push 시 채택된 `Crosscheck:` trailer·영수증 검증 | **main 반영** | `42ddc9c`, `965f326`, `16b681f` (`.githooks/pre-push`, `src/team_harness/adoption_gate.py`) |
 | R6 | main push 범위에 `Crosscheck:` 또는 `Verify-Exempt:` trailer 필수(team-harness 저장소만) | 통합 커밋(미반영) | `.githooks/pre-push` |
 | R12 | DONE 뒤 증거 변경에도 FAIL+반례 보존(PASS는 엄격), FAIL 문구는 실제 FAIL 항목, 테스트 TH_NO_DAEMON 기본, TH_ONCE crosscheck 제외, adopt_brief 경로 오인 수정 | 통합 커밋에 cherry-pick(미반영) | 30220b6, a6b4887 |
