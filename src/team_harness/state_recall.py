@@ -186,11 +186,36 @@ def launch_recall(target: str, task_key: str = "") -> str:
         return "\n".join(lines[:6])
 
 
+_SKIPPED_UPDATE = "(색인 갱신 생략: 다른 프로세스가 갱신 중)"
+
+
+class _RecallConnection(sqlite3.Connection):
+    update_skipped = False
+
+
 def connect() -> sqlite3.Connection:
     path = watch_dir() / "th.db"
-    if not path.exists() or time.time() - path.stat().st_mtime > 30:
-        update()
-    db = sqlite3.connect(path, timeout=1)
+    exists = path.exists()
+    skipped = False
+    if not exists or time.time() - path.stat().st_mtime > 30:
+        try:
+            update()
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+            if not exists or code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            skipped = True
+    db = (
+        sqlite3.connect(
+            f"{path.resolve().as_uri()}?mode=ro",
+            uri=True,
+            timeout=1,
+            factory=_RecallConnection,
+        )
+        if skipped
+        else sqlite3.connect(path, timeout=1, factory=_RecallConnection)
+    )
+    db.update_skipped = skipped
     present = db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='processes'"
     ).fetchone()
@@ -211,7 +236,10 @@ def why(target: str, limit: int = 30, *, readonly: bool = False) -> str:
     with connection as db:
         task = resolve_target(db, target)
         if not task:
-            return "작업을 찾지 못했습니다."
+            message = "작업을 찾지 못했습니다."
+            return message + (
+                f"\n{_SKIPPED_UPDATE}" if getattr(db, "update_skipped", False) else ""
+            )
         lines = [f"작업: {task}"]
         row = db.execute(
             "SELECT state,last_step FROM tasks WHERE task=?", (task,)
@@ -316,7 +344,10 @@ def why(target: str, limit: int = 30, *, readonly: bool = False) -> str:
                 for line in tail
                 if re.search(r"error|fail|exception|오류|실패", line, re.I)
             )
-        return "\n".join(lines[:limit])
+        result = "\n".join(lines[:limit])
+        if getattr(db, "update_skipped", False):
+            result += f"\n{_SKIPPED_UPDATE}"
+        return result
 
 
 def main() -> None:
