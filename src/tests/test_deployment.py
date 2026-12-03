@@ -116,6 +116,7 @@ def deployable_repository(repository: Path) -> Path:
         "scripts/hooks/image_guard.py",
         "scripts/hooks/coordinator_zone_guard.py",
         "scripts/hooks/th-exec-pipeline.py",
+        "scripts/hooks/th-answer-check.py",
         "scripts/th-sync.sh",
         "scripts/th-status.sh",
         "scripts/journal-hook.sh",
@@ -365,6 +366,16 @@ def test_deployment_backs_up_changed_assets_and_is_idempotent(
         for entry in pretool
         for hook in entry["hooks"]
     )
+    for settings_path in (home / ".claude/settings.json", home / ".codex/hooks.json"):
+        stop = json.loads(settings_path.read_text())["hooks"]["Stop"]
+        assert (
+            sum(
+                "th-answer-check.py" in hook["command"]
+                for entry in stop
+                for hook in entry["hooks"]
+            )
+            == 1
+        )
     snapshot = {path: path.stat().st_mtime_ns for path in backups.iterdir()}
     mtimes = {Path(path): Path(path).stat().st_mtime_ns for path in result["files"]}
     dp.apply(deployable_repository, home)
@@ -512,7 +523,16 @@ def test_codex_exec_hook_preserves_existing_and_is_idempotent(tmp_path: Path):
     original = '# preserve this comment\nmodel = "example"\n\n[hooks.state."other"]\nenabled = false # keep\n'
     config.write_text(original)
     existing = {"type": "command", "command": "echo orca"}
-    settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [existing]}]}}))
+    settings.write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "PreToolUse": [{"hooks": [existing]}],
+                    "Stop": [{"hooks": [existing]}],
+                }
+            }
+        )
+    )
     dp.install_hooks(root, home)
     first = json.loads(settings.read_text())
     first_config = config.read_text()
@@ -523,7 +543,16 @@ def test_codex_exec_hook_preserves_existing_and_is_idempotent(tmp_path: Path):
     assert first_config.startswith(original)
     state = tomllib.loads(first_config)["hooks"]["state"]
     assert state["other"] == {"enabled": False}
-    assert len(state) == 3
+    assert len(state) == 4
+    stop = second["hooks"]["Stop"]
+    assert existing in stop[0]["hooks"]
+    stop_key = f"{settings}:stop:{len(stop) - 1}:0"
+    assert state[stop_key] == {
+        "enabled": True,
+        "trusted_hash": dp._codex_trust_hash(
+            "stop", "", stop[-1]["hooks"][0]["command"]
+        ),
+    }
     assert existing in second["hooks"]["PreToolUse"][0]["hooks"]
     for event in ("PreToolUse", "PostToolUse"):
         commands = [

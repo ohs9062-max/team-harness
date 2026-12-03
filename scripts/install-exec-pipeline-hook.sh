@@ -5,6 +5,7 @@ hooks_dir=${TH_CLAUDE_HOOKS_DIR:-$HOME/.claude/hooks}
 settings=${TH_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}
 mkdir -p "$hooks_dir" "$(dirname "$settings")"
 install -m 755 "$repo_dir/scripts/hooks/th-exec-pipeline.py" "$hooks_dir/th-exec-pipeline.py"
+install -m 755 "$repo_dir/scripts/hooks/th-answer-check.py" "$hooks_dir/th-answer-check.py"
 python3 - "$settings" "$repo_dir" <<'PY'
 import json
 from pathlib import Path
@@ -25,5 +26,10 @@ for event in ('PreToolUse', 'PostToolUse'):
         target = {'matcher': '^Bash$', 'hooks': []}
         entries.append(target)
     target['hooks'].append({'type': 'command', 'command': command})
+entries = hooks.setdefault('Stop', [])
+for entry in entries:
+    entry['hooks'] = [h for h in entry.get('hooks', []) if not managed_hook(h, deployed_paths('th-answer-check.py'), allowed_env={'TH_HARNESS_SRC': str(root / 'src')})]
+entries[:] = [entry for entry in entries if entry.get('hooks')]
+entries.append({'hooks': [{'type': 'command', 'command': f'TH_HARNESS_SRC={str(root / "src")!r} python3 ~/.claude/hooks/th-answer-check.py'}]})
 path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
 PY

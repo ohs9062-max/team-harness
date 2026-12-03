@@ -199,11 +199,14 @@ INSTALLER_ASSETS = (
     ".codex/hooks.json",
     ".codex/config.toml",
     ".codex/hooks/th-exec-pipeline.py",
+    ".codex/hooks/th-answer-check.py",
     ".gemini/config/hooks.json",
     ".gemini/hooks/th-exec-pipeline.py",
+    ".gemini/hooks/th-answer-check.py",
     ".claude/hooks/image_guard.py",
     ".claude/hooks/coordinator_zone_guard.py",
     ".claude/hooks/th-exec-pipeline.py",
+    ".claude/hooks/th-answer-check.py",
 )
 
 
@@ -385,6 +388,28 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
             label = "pre_tool_use" if event == "PreToolUse" else "post_tool_use"
             key = f"{home / '.codex/hooks.json'}:{label}:{entries.index(target)}:{len(target['hooks']) - 1}"
             trust_records[key] = _codex_trust_hash(label, "^Bash$", command)
+        answer_path = home / ".codex/hooks/th-answer-check.py"
+        shutil.copy2(
+            root / "scripts/hooks/th-answer-check.py",
+            stage / ".codex/hooks/th-answer-check.py",
+        )
+        answer_command = f"TH_HARNESS_SRC={shlex.quote(str(root / 'src'))} python3 {shlex.quote(str(answer_path))} --codex"
+        entries = hooks.setdefault("Stop", [])
+        for entry in entries:
+            entry["hooks"] = [
+                item
+                for item in entry.get("hooks", [])
+                if not managed_hook(
+                    item,
+                    [answer_path],
+                    allowed_args=[("--codex",)],
+                    allowed_env={"TH_HARNESS_SRC": str(root / "src")},
+                )
+            ]
+        entries[:] = [entry for entry in entries if entry.get("hooks")]
+        entries.append({"hooks": [{"type": "command", "command": answer_command}]})
+        key = f"{home / '.codex/hooks.json'}:stop:{len(entries) - 1}:0"
+        trust_records[key] = _codex_trust_hash("stop", "", answer_command)
         codex_settings.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
         _register_codex_trust(stage / ".codex/config.toml", trust_records)
         agy_hook = stage / ".gemini/hooks/th-exec-pipeline.py"
@@ -404,6 +429,20 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
                 }
             ]
             for event in ("PreToolUse", "PostToolUse")
+        }
+        shutil.copy2(
+            root / "scripts/hooks/th-answer-check.py",
+            stage / ".gemini/hooks/th-answer-check.py",
+        )
+        agy_answer = home / ".gemini/hooks/th-answer-check.py"
+        agy_data["team-harness-answer-check"] = {
+            "Stop": [
+                {
+                    "type": "command",
+                    "command": f"TH_HARNESS_SRC={shlex.quote(str(root / 'src'))} python3 {shlex.quote(str(agy_answer))} --agy",
+                    "timeout": 30,
+                }
+            ]
         }
         agy_settings.write_text(
             json.dumps(agy_data, ensure_ascii=False, indent=2) + "\n"
