@@ -39,6 +39,50 @@ from team_harness.config import Config  # noqa: E402
 from team_harness.tracking.context import ContextTracker  # noqa: E402
 
 
+def _maintenance_leaks(base: Path, proc: Path = Path("/proc")) -> list[str]:
+    """Find maintenance processes belonging to this pytest temporary tree."""
+    leaks = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            args = (entry / "cmdline").read_bytes().split(b"\0")
+            env = (entry / "environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"team_harness.maintenance" not in args:
+            continue
+        if not any(value.startswith(b"PYTEST_CURRENT_TEST=") for value in env):
+            continue
+        prefix = os.fsencode(str(base)) + b"/"
+        if any(value.partition(b"=")[2].startswith(prefix) for value in env):
+            leaks.append(entry.name)
+    return sorted(leaks, key=int)
+
+
+_session_tmp_base: Path | None = None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def record_session_tmp_base(tmp_path_factory: pytest.TempPathFactory) -> None:
+    global _session_tmp_base
+    _session_tmp_base = tmp_path_factory.getbasetemp()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    if _session_tmp_base is None or not Path("/proc").is_dir():
+        return
+    leaks = _maintenance_leaks(_session_tmp_base)
+    if leaks:
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter is not None:
+            reporter.write_sep(
+                "=", "Leaked maintenance process PIDs: " + ", ".join(leaks), red=True
+            )
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
 @pytest.fixture(autouse=True)
 def isolate_worker_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # Tests must never register real workers or start persistent maintenance.

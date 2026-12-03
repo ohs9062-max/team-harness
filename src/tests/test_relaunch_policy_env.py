@@ -76,6 +76,7 @@ def test_full_launch_preserves_overrides_for_two_rollovers(tmp_path: Path) -> No
         TH_WORKSPACE=str(workspace),
         TH_WORKER_SUFFIX=str(suffix),
         TH_NO_DAEMON="1",
+        TH_NO_MAINTENANCE="1",
         TEAM_HARNESS_JEV="0",
         TH_HIGH_REASON="approved high",
         TH_BRIEF_OK="synthetic test",

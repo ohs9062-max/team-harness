@@ -36,6 +36,7 @@ def test_git_hooks_chain_and_events(tmp_path: Path) -> None:
         GIT_CONFIG_GLOBAL=str(home / ".gitconfig"),
         TH_WATCH_DIR=str(tmp_path / "watch"),
         TH_NO_DAEMON="1",
+        TH_NO_MAINTENANCE="1",
     )
 
     def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
