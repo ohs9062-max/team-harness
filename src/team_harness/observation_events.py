@@ -6,12 +6,14 @@ from datetime import datetime
 from datetime import timedelta
 from datetime import UTC
 import fcntl
+from functools import lru_cache
 import hashlib
 import json
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
+from typing import Callable
 
 from team_harness import usage_ledger
 from team_harness.session_route import valid_route_key
@@ -166,11 +168,11 @@ def _stamp(value: str | None) -> datetime | None:
         return result.astimezone(UTC) if result else None
 
 
-def _shim_only_reservation(location: str, pid: int, start: str) -> bool:
+def _shim_only_reservation(
+    location: str, pid: int, start: str, has_pre: Callable[[int, str], bool]
+) -> bool:
     """An unbound shim slot is not an independently registered th task."""
-    from team_harness.exec_pipeline import find_pre_event
-
-    if find_pre_event(pid, start) is None:
+    if not has_pre(pid, start):
         return False
     wd = watch_dir()
     try:
@@ -200,6 +202,16 @@ def process_events(
 ) -> None:
     """Called only by maintenance, after processes and attempts have been indexed."""
     now_dt = datetime.fromisoformat(now)
+    from team_harness.exec_pipeline import ExecEvent
+    from team_harness.exec_pipeline import index_pre_events
+
+    @lru_cache(maxsize=1)
+    def pre_events() -> dict[tuple[int, str], dict]:
+        return index_pre_events()
+
+    def has_pre(pid: int, start: str) -> bool:
+        return bool(start) and (pid, start) in pre_events()
+
     notify = os.environ.get("TH_OBSERVED_NOTIFY") != "0"
     if notify or os.environ.get("TH_OBSERVED_VERIFY") != "0":
         rows = db.execute(
@@ -233,7 +245,7 @@ def process_events(
                     origin == "worker"
                     and archived_at is not None
                     and ended <= archived_at
-                    and not _shim_only_reservation(location, pid, start)
+                    and not _shim_only_reservation(location, pid, start, has_pre)
                 )
             except (TypeError, ValueError):
                 archived_worker = False
@@ -242,7 +254,7 @@ def process_events(
             if not workspace or (
                 location
                 and Path(location) in registered
-                and not _shim_only_reservation(location, pid, start)
+                and not _shim_only_reservation(location, pid, start, has_pre)
             ):
                 continue
             identity = "task:" + location if location else f"pid:{pid}:{start}"
@@ -267,20 +279,23 @@ def process_events(
             owner = coordinator_workspace(workspace, pid, claude_pid)
             message = f"{now_dt.astimezone().strftime('%Y-%m-%d %H:%M')} | 관찰:{label} | 관찰 종료 | {detail}{_result(location)}"
             if origin in {"user", "coordinator"} and task:
-                from team_harness.exec_pipeline import ExecEvent
-                from team_harness.exec_pipeline import find_pre_event
                 from team_harness.exec_pipeline import run_post
 
-                event = find_pre_event(pid, start) or ExecEvent(
-                    pid=pid,
-                    cwd=workspace,
-                    task=task,
-                    owner=owner,
-                    session=session or "",
-                    argv=[command],
-                    ended_at=ended_at,
-                    route=(session or "") if notify else "",
-                    message=message,
+                data = pre_events().get((pid, start)) if start else None
+                event = (
+                    ExecEvent(**data)
+                    if data is not None
+                    else ExecEvent(
+                        pid=pid,
+                        cwd=workspace,
+                        task=task,
+                        owner=owner,
+                        session=session or "",
+                        argv=[command],
+                        ended_at=ended_at,
+                        route=(session or "") if notify else "",
+                        message=message,
+                    )
                 )
                 event.ended_at = ended_at
                 event.route = (session or "") if notify else ""

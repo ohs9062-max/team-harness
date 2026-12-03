@@ -163,6 +163,35 @@ def find_pre_event(pid: int, start: str) -> ExecEvent | None:
     return found
 
 
+def index_pre_events() -> dict[tuple[int, str], dict]:
+    """Read valid pre-events once, retaining the last event for each identity."""
+    from team_harness.workspace_archive import watch_dir
+
+    events: dict[tuple[int, str], dict] = {}
+    try:
+        with (watch_dir() / "exec_pipeline.jsonl").open(encoding="utf-8") as ledger:
+            for line in ledger:
+                try:
+                    item = json.loads(line)
+                    data = item.get("event", {})
+                    if item.get("phase") != "pre":
+                        continue
+                    pid, start = data.get("pid"), data.get("process_start")
+                    if (
+                        not isinstance(pid, int)
+                        or not isinstance(start, str)
+                        or not start
+                    ):
+                        continue
+                    ExecEvent(**data)
+                    events[pid, start] = data
+                except (ValueError, TypeError, AttributeError):
+                    continue
+    except OSError:
+        pass
+    return events
+
+
 def _policy(event: ExecEvent) -> StageResult:
     from team_harness import launch_policy
     from team_harness import maintenance

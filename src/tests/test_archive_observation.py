@@ -108,7 +108,7 @@ def test_archived_alias_preserves_shim_reservation_and_new_process(
     monkeypatch.setattr(
         observation_events,
         "_shim_only_reservation",
-        lambda _location, pid, _start: pid == 101,
+        lambda _location, pid, _start, _has_pre: pid == 101,
     )
     observation_events.process_events(
         db, set(), now.isoformat(), {Path(location): now - timedelta(days=1)}

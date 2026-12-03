@@ -6,8 +6,75 @@ import sqlite3
 
 import pytest
 
+from team_harness import exec_pipeline
 from team_harness import observation_events
 from team_harness import state_index
+
+
+def test_pre_event_index_handles_duplicates_and_missing_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
+    assert exec_pipeline.index_pre_events() == {}
+    path = tmp_path / "exec_pipeline.jsonl"
+    first = {"pid": 1, "process_start": "start", "tool": "first"}
+    last = {**first, "tool": "last"}
+    path.write_text(
+        "\n".join(
+            json.dumps({"phase": "pre", "event": event}) for event in (first, last)
+        )
+        + '\n{"phase":"pre","event":{"pid":1,"process_start":"start","unknown":1}}\n'
+    )
+    assert exec_pipeline.index_pre_events()[1, "start"]["tool"] == "last"
+    assert exec_pipeline.find_pre_event(1, "start").tool == "last"  # type: ignore[union-attr]
+
+
+def test_observation_scans_pre_ledger_once_per_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
+    now = datetime.now(UTC).isoformat()
+    db = sqlite3.connect(":memory:")
+    db.executescript(state_index.SCHEMA)
+    location = str(tmp_path / "task")
+    for pid in range(100):
+        db.execute(
+            "INSERT INTO processes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                pid,
+                "start",
+                now,
+                now,
+                now,
+                "job",
+                "worker",
+                None,
+                str(tmp_path),
+                location,
+                location,
+                "cmd",
+                None,
+            ),
+        )
+    ledger = tmp_path / "exec_pipeline.jsonl"
+    ledger.write_text(
+        "".join(
+            json.dumps({"phase": "pre", "event": {"pid": i, "process_start": "start"}})
+            + "\n"
+            for i in range(3000)
+        )
+    )
+    loads = json.loads
+    calls = 0
+
+    def counting_loads(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        return loads(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(exec_pipeline.json, "loads", counting_loads)
+    observation_events.process_events(db, {Path(location)}, now)
+    assert calls == 3000
 
 
 def test_notices_and_breaker_are_deduplicated(
