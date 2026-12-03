@@ -1016,3 +1016,15 @@ adopt는 보존된 검증과 현재 검증에서 실행 실패가 아닌 검증�
 | th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | git hook | th 밖(직접 실행) |
 |---|---|---|---|---|---|---|---|---|---|
 | 검증 시작 경로 아님 | K55 자동 검증에서 adopt 호출 | 검증 시작 경로 아님 | 검증 시작 경로 아님 | 검증 시작 경로 아님 | K55 자동 검증에서 adopt 호출 | 검증 시작 경로 아님 | 검증 시작 경로 아님 | pre-push 영수증 확인 | 셸에서 crosscheck adopt 직접 실행 시 동일하게 적용 |
+
+## TH-D67. 코디네이터 최종 답의 근거를 Stop에서 확인한다 (R7, K64)
+
+`src/team_harness/answer_check.py`는 첫 줄 결과 코드를 기존 result_guard로 판정하고, 결과 0의 정해진 부정 표현에 전후 비교표가 없거나 결과 2에 독립 검증 표지가 없으면 이유를 반환한다. `scripts/hooks/th-answer-check.py`는 Claude·Codex·agy Stop을 공통 판정에 연결하며, 반복 차단 방지 및 워커 제외를 적용한다. 새 검증자 프로세스는 시작하지 않는다. 설치·배포는 기존 hook을 보존하고 반복 설치 시 중복을 제거한다. agy Stop은 공식 스키마의 `transcriptPath`, `continuationActive`, `decision: continue`를 사용한다.
+
+### 적용 경로:
+
+| th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | git hook | th 밖(직접 실행) |
+|---|---|---|---|---|---|---|---|---|---|
+| 워커 제외, REPORT 검수 | 없음 | 내장 최종 게이트 후속 | 없음 | 없음 | 비대화 워커 제외 | Stop 어댑터 | Stop 어댑터 | 없음 | 전역 Claude·Codex Stop 및 agy Stop 어댑터 |
+
+제한: 패턴·표지는 근거의 진위를 판정하지 않으며 agy transcript의 실제 레코드 형식은 실세션에서 확인하지 않았다. 오류 및 식별자 없는 입력은 통과한다.

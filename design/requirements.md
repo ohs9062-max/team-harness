@@ -60,6 +60,7 @@
 | R6 | main push 범위에 `Crosscheck:` 또는 `Verify-Exempt:` trailer 필수(team-harness 저장소만) | 통합 커밋(미반영) | `.githooks/pre-push` |
 | R12 | DONE 뒤 증거 변경에도 FAIL+반례 보존(PASS는 엄격), FAIL 문구는 실제 FAIL 항목, 테스트 TH_NO_DAEMON 기본, TH_ONCE crosscheck 제외, adopt_brief 경로 오인 수정 | 통합 커밋에 cherry-pick(미반영) | 30220b6, a6b4887 |
 | R12 | watch 디렉터리·잠금 파일이 사라지면 watchd 자기 종료 | main 반영: fix(R12): stop watchd when its watch directory or lock is replaced | 0ecc0b3 |
+| R7 일부 | 코디네이터 결과 0 부정 결론의 전후 비교표와 결과 2 독립 검증 표지를 Stop에서 확인(K64) | 구현, 배포 전 | `src/team_harness/answer_check.py`, `scripts/hooks/th-answer-check.py`, TH-D67 |
 | R7 일부 | 저널(코디네이터 work_log) 중요 결정·결과 2(실패류; 미반영 A07 result_guard.py는 반영 시 새 방향으로 전환) → 자동 검증. 줄 내용 해시 집합 커서 | **구현됐으나 기본 꺼짐**(`.team-harness/journal-auto-verify`=true일 때만) | result_guard.py, `scripts/journal-hook.sh` |
 | R1·R4·R7·R14·R15 나머지 | 설계 v2 1~3단계: `verify_policy.toml`, 장부 `verify/events.jsonl`, 심각도 수치 기준, case.json 재실행 판정, 제3 검토자 1명, 자동 수정 1회, 장시간 작업 전 검증, 직접 수정 코드 첫 결과 검증, merge·push·배포·삭제 전 관문(전역), Stop hook(결과 없이 턴 종료 차단), run/repl 최종 게이트, 21시 일일 목록, 지시서에 결과 코드 뜻 자동 삽입, VERIFIED/VALIDATED, 메커니즘 측정 게이트, 요구사항 ID | **미구현** | 설계 v2 |
 | R2 | 전역 배포 | **미실행**(승인 필요) | th-sync |
@@ -117,6 +118,7 @@
 | K23 | design 디렉터리 source의 채택 영수증에 decisions.md 대상 누락 | `src/team_harness/adoption_gate.py` | 해결 (커밋: fix(R6,K23): bind design directory receipt subject) |
 | K22 | Claude hook 실행 감싸기(P1)는 `&&`·`;`·`\|`·`&` 복합 셸 명령을 감싸지 않고 원래대로 실행(`exec_map.py:14`) | `_outputs/p1_claude_hook_20261125_v2/.th_adopt/terra/VERDICT.md` | 공통 분류기에서 복합 명령 구간별 가로채기 구현; 끝의 단독 `&` 및 명령 치환을 분류하고 백그라운드 래퍼로 종료 코드를 기록; 중간 `&`는 기존 처리 유지; 큰따옴표 안의 명령 치환도 원문에서 추출해 재귀 분류(깊이 3); 더 깊은 치환은 분류되지 않을 수 있음. 인용된 `&&`·`;`도 구분자로 볼 수 있음(`echo "&&" python train.py` 과잉 감싸기); 복합 구간의 사용자 규칙은 인용 정규화 후 적용; 셸 주석(`#`) 안의 대상도 감쌀 수 있음 |
 | K55 | 종료 판정 result_guard 호출처가 없어 결과 2·실험 결론의 독립 검증이 수동 실행에 의존 | 수정 전 test_auto_adopt.py: 자동 발동 3건 실패 | 공통 auto_adopt를 watchd 종료 분기·관찰 post에 연결; 격리 HOME/모델 스텁·preflight 검수, 채택 검증 대기 |
+| K64 | 코디네이터 최종 답은 REPORT 검수 경로 밖이라 근거 없는 부정 결론이 통과함 | Stop payload 전후 재현 | Claude·Codex·agy Stop 검사; 표현·표지의 제한된 패턴과 transcript 파싱은 한계 |
 | K57 | 검증 중 worktree 하위 STATUS 등 harness 기록이 증거 변경으로 판정됨 | 격리 worktree에서 src/STATUS 추가 전후 스냅샷 비교 | worktree 하위 bookkeeping 제외; 추적 소스 변경은 감지 |
 
 ## 4. 오늘의 진행 원칙 (R13)
