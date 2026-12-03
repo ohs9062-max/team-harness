@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+from typing import Any
 
 import pytest
 
@@ -27,6 +28,60 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def rows(wd: Path, sql: str):
     with sqlite3.connect(wd / "th.db") as db:
         return db.execute(sql).fetchall()
+
+
+def test_unchanged_update_has_no_row_changes(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+):
+    (env / "events.log").write_text("2000-01-01 00:00:00 old\n")
+    state_index.update([], maintenance=True)
+    connect = sqlite3.connect
+    changes = []
+
+    class CountingConnection(sqlite3.Connection):
+        def __exit__(self, *args: Any):
+            changes.append(self.total_changes)
+            return super().__exit__(*args)
+
+    def counting_connect(*args: Any, **kwargs: Any):
+        return connect(*args, factory=CountingConnection, **kwargs)
+
+    monkeypatch.setattr(state_index.sqlite3, "connect", counting_connect)
+    state_index.update([], maintenance=True)
+    assert changes == [0]
+
+
+def test_file_owner_and_invalid_observed_workspace_are_silent(
+    env: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+):
+    monkeypatch.delenv("TH_ROLE", raising=False)
+    owner = tmp_path / "owner.txt"
+    owner.write_text("file")
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / ".th_owner").write_text(str(owner))
+    (env / "tasks.txt").write_text(str(task))
+    monkeypatch.setattr(
+        "team_harness.observation_events.coordinator_workspace",
+        lambda workspace, *args: workspace,
+    )
+    row = dict(
+        pid=1,
+        start="1",
+        task=None,
+        session_id=None,
+        claude_pid=None,
+        workspace=str(owner),
+        kind="test",
+        origin="test",
+        worker_task=None,
+        cmd="",
+    )
+    state_index.update([row])
+    assert "Not a directory" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

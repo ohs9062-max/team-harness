@@ -91,11 +91,13 @@ def _lines(db: sqlite3.Connection, path: Path, start: datetime):
                 stamp = _time(line)
                 if stamp and stamp >= start:
                     yield line, stamp
-            db.execute(
-                "INSERT OR REPLACE INTO ingest_state VALUES (?,?,?)",
-                (str(path), stat.st_ino, stream.tell()),
-            )
-    except FileNotFoundError:
+            position = stream.tell()
+            if row != (stat.st_ino, position):
+                db.execute(
+                    "INSERT OR REPLACE INTO ingest_state VALUES (?,?,?)",
+                    (str(path), stat.st_ino, position),
+                )
+    except (FileNotFoundError, NotADirectoryError):
         return
     except OSError as exc:
         _warn(path, exc)
@@ -246,7 +248,9 @@ def update(
                 "INSERT OR REPLACE INTO meta VALUES ('coord_log_kind_version','1')"
             )
         now = datetime.now(UTC).isoformat()
-        db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version','3')")
+        db.execute(
+            "INSERT INTO meta VALUES ('schema_version','3') ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value != excluded.value"
+        )
         db.execute("INSERT OR IGNORE INTO meta VALUES ('started_at',?)", (now,))
         start = datetime.fromisoformat(
             db.execute("SELECT value FROM meta WHERE key='started_at'").fetchone()[0]
@@ -315,6 +319,8 @@ def update(
                         )
         except Exception as exc:
             _warn(wd / "th.db", exc)
+        # Do filesystem-heavy calculation outside the preceding write transaction.
+        db.commit()
         # Reuse the existing usage calculation, including retry and duration rules.
         entries = usage_ledger.build_attempts(
             wd, Path.cwd(), task_paths=tasks, include_journals=False
@@ -342,7 +348,10 @@ def update(
                         entry.override,
                     ),
                 )
-        for task in tasks:
+        db.commit()
+        for task_number, task in enumerate(tasks, 1):
+            if task_number % 100 == 0:
+                db.commit()
             files = [
                 task / n
                 for n in (
@@ -472,6 +481,7 @@ def update(
                         )
             except (ValueError, TypeError, OSError) as exc:
                 _warn(manifest, exc)
+        db.commit()
         if maintenance and observed is not None and os.environ.get("TH_OBSERVE") != "0":
             try:
                 from team_harness.observation_events import process_events
@@ -481,6 +491,7 @@ def update(
                 )
             except Exception as exc:
                 _warn(wd / "th.db", exc)
+        db.commit()
         owner_roots = loss_report.owners(wd)
         workspaces = set(owner_roots)
         from team_harness.observation_events import coordinator_workspace
@@ -499,8 +510,12 @@ def update(
         ):
             workspaces.clear()
         for workspace in workspaces:
+            if not workspace.is_dir():
+                continue
             path = workspace / ".claude" / "work_log.md"
-            for line, stamp in _lines(db, path, start):
+            for line_number, (line, stamp) in enumerate(_lines(db, path, start), 1):
+                if line_number % 500 == 0:
+                    db.commit()
                 kind = _coord_log_kind(line)
                 matched = next(
                     (value for name, value in known.items() if name in line), None
@@ -517,11 +532,14 @@ def update(
                         digest,
                     ),
                 )
+            db.commit()
         sources = [wd / "events.log"]
         if os.environ.get("TH_ROLE") != "worker":
             sources += [root / ".claude" / "inbox.md" for root in owner_roots]
         for path in sources:
-            for line, stamp in _lines(db, path, start):
+            for line_number, (line, stamp) in enumerate(_lines(db, path, start), 1):
+                if line_number % 500 == 0:
+                    db.commit()
                 digest = hashlib.sha256((str(path) + "\0" + line).encode()).hexdigest()
                 parts = line.split(" | ")
                 kind = parts[2] if len(parts) >= 4 else "watch"
@@ -530,6 +548,7 @@ def update(
                     "INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?)",
                     (str(path), digest, stamp.isoformat(), task, kind, line[:400]),
                 )
+            db.commit()
         if maintenance and prune(db, datetime.now(UTC)):
             db.commit()
             try:
