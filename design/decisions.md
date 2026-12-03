@@ -984,3 +984,15 @@ run/repl 도구, protocol 역할 실행기와 SDK에서 공통으로 사용하�
 | th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 변경 없음(P7) | 변경 없음 | 도구의 spawner pre/post | 역할 실행기의 spawner pre/post | spawner pre/post | 사건 표시가 있으면 중복 관찰 방지 | 상위 표시 승계 | 상위 표시 승계 | 상위 표시 승계 | 변경 없음(P7c) | 셸에서 직접 실행한 `th run`, `th protocol run`, SDK 스크립트의 워커 생성 |
+
+## TH-D64. 문서 지도에 따라 필요한 시점에 읽기를 알린다 (R17, K59)
+
+프로젝트 `AGENTS.md`(없으면 `CLAUDE.md`) 문서 지도에 트리거를 기록한다. 코디네이터가 지시서를 작성하거나 실행하고, push·merge·실험·지정 경로 수정·protocol 실행을 할 때 관련 문서를 세션당 한 번 알린다. 세션 시작에는 지도만 출력하고 압축 후에는 알림 기록을 초기화한다. 문서 누락을 줄이면서 매 세션에 모든 문서 본문을 읽는 비용을 피한다. 읽기 기록이 있으면 변경되지 않은 문서는 생략하며 오류는 작업을 차단하지 않는다.
+
+판정과 상태는 `src/team_harness/doc_triggers.py`, 실행 전 연결은 `scripts/hooks/th-exec-pipeline.py`, 세션 시작은 `scripts/journal-hook.sh`, 전역 훅 설치는 `src/team_harness/deployment.py`에 둔다. 워커는 지시서에 지정된 문서를 따르므로 제외한다.
+
+### 적용 경로:
+
+| th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 없음(워커 제외, 코디의 실행은 hook) | 없음(감시) | 없음(전용 journal 후속) | 없음(워커) | 없음(라이브러리) | 없음(비대화 워커) | PreToolUse Bash/Write/Edit와 SessionStart | PreToolUse Bash | run_command | 없음(실행 전 hook 담당) | 직접 연 Claude/Codex/agy 세션의 전역 hook |
