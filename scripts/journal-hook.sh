@@ -5,16 +5,20 @@ set -euo pipefail
 [[ ${TH_ROLE:-} == worker ]] && exit 0
 
 workspace=${CLAUDE_PROJECT_DIR:-$PWD}
-status="$workspace/.claude/current_status.md"
-if [[ ${1:-} != prompt && -f $status ]]; then
-  cat "$status"
-fi
-
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=scripts/th-watch-lib.sh
 source "$script_dir/th-watch-lib.sh"
 owner=$(project_owner "$workspace")
 inbox="$owner/.claude/inbox.md"
+
+if [[ ${1:-} != prompt ]]; then
+  status="$workspace/.claude/current_status.md"
+  [[ -f $status ]] || status="$owner/.claude/current_status.md"
+  if [[ -f $status ]]; then
+    printf '## current_status (%s)\n' "$status"
+    cat "$status"
+  fi
+fi
 
 if [[ ${1:-} == prompt ]]; then
   th_python "$script_dir/../src/team_harness/policy_notice.py" "$workspace" || true

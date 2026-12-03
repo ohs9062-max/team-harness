@@ -82,6 +82,7 @@
 | K40 | Claude hook과 실행기 분열 | `_outputs/p2_review_20261127/sol/REPORT.md #9; carbon/REPORT.md` | 알려진 한계, 후속 |
 | K42 | 채택 알림이 UNAVAILABLE의 FAIL·반례·판정 없음을 숨김; 최상위 `.auto_continue.lock`이 원본 증거 변경 유발 (R10·R12, K6 관련) | `_outputs/k38_adopt_notice_20261201/before.log` | 알림에 실제 VERDICT·반례와 UNAVAILABLE 사유 병기; 잠금만 추가 제외, 로그 감시, 채택 게이트 유지 |
 | K41 | agy 구식 기본 모델로 워커와 검증자 실행 실패 | K37 agy model 작업 | 공유 기본값 Gemini 4 Carbon (High)로 교체 |
+| K58 | linked worktree 코디네이터 세션에서 정본 current_status가 주입되지 않음 | Claude SessionStart journal hook | workspace 상태를 우선하고 없으면 project_owner 상태를 경로 표제와 함께 주입; worker와 prompt 동작 유지 |
 | K43 | current_status.md가 일일 이관 대상에서 누락되어 세션 상태가 계속 증가 | k43_status_archive_20261201 | maintenance 공통 archive_daily에서 전역 등록 owner의 ISO/MM-DD·굵은 날짜·설명 제목 기록 이관; 최근 2일+섹션별 5개/진행 중 3일/날짜 제목 전체 정책, 섹션별 누적 표시; 보호 초과도 이관 후 경고·백업·fsync·동시 편집 검사 |
 | K44 | 사건 result_code: REPORT가 처음에 심볼릭 링크였다가 갱신된 외부 파일을 가리키는 경우와 REPORT에 결과: 0 작성 후 FAILED로 종료하는 경우 result_code가 0일 수 있음 | p10b_result_code_post_20261201 검증 경계 사례 | 알려진 한계 |
 | K30 | 독립 검증자가 STATUS를 대상 worktree(cwd)에 써서 adopt 증거 해시가 바뀌고 종합이 '채택 보류'가 됨(crosscheck adopt_snapshot은 최상위 STATUS만 휘발 취급) | `_outputs/p2_shim_executor_20261126/.th_adopt/CROSSCHECK.md` | 미해결 — 후속 단위 |
