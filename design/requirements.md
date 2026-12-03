@@ -42,6 +42,7 @@
 
 | ID | 내용 | 상태 | 위치 |
 |---|---|---|---|
+| K62 | R13 지시서 외부 경로 점검에서 git HEAD를 head 읽기 명령으로 오인하지 않음 | **구현·검증 중** | `src/team_harness/brief_check.py` |
 | K61 | R12 색인 쓰기 트랜잭션 분할, 잘못된 작업공간 경로 무시, 관찰 처리별 pre 사건 색인 | **구현·검증 중** | `src/team_harness/state_index.py`, `src/team_harness/observation_events.py`, `src/team_harness/exec_pipeline.py` |
 | K60 | R12 색인 잠금 중 기존 DB 읽기 전용 조회 | **구현·검증 중** | `src/team_harness/state_recall.py` |
 | K59 | R17 문서 지도 기반 알림 | **구현·검증 중** | `src/team_harness/doc_triggers.py` |

@@ -150,7 +150,7 @@ def check_brief_text(text: str, task_dir: Path | None = None) -> list[Finding]:
             if in_read_section
             or in_tasks
             and re.search(
-                r"읽|\bread\b|\b(?:cat|tail|head|rg|grep)(?:\s|`)|\bsed\s+-n\b|\bopen\s*\(",
+                r"읽|\bread\b|(?-i:\b(?:cat|tail|head|rg|grep)(?:\s|`)|\bsed\s+-n\b|\bopen\s*\()",
                 line,
                 re.I,
             )

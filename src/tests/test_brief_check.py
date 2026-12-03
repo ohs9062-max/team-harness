@@ -38,6 +38,20 @@ def test_path_severity_and_shell_syntax():
     assert not [f for f in check_brief_text(shell) if f.rule == "missing_command"]
 
 
+def test_git_head_is_not_a_read_command():
+    prefix = 'git commit --amend --trailer "Crosscheck: _outputs/other/.th_adopt"; '
+    for suffix, expected in (
+        ("HEAD 메시지만 수정", "warn"),
+        ("head -5 _outputs/other/REPORT.md", "error"),
+    ):
+        findings = check_brief_text(
+            "## 할 일\n" + prefix + suffix, Path("/tmp/current")
+        )
+        assert [(f.level, f.line) for f in findings if f.rule == "foreign_path"] == [
+            (expected, 2)
+        ]
+
+
 def test_section_prefixes_and_read_instructions():
     text = "\n".join(
         [
