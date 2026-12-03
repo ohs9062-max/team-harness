@@ -34,6 +34,7 @@
 | R14 | 외부 분석 반영: 실행≠검증≠결론 타당(**VERIFIED/VALIDATED 분리**), 장시간 학습 전 메커니즘 측정 게이트, 3계층 검증(결정론 우선), 요구사항 ID 추적 | 11-25 |
 | R15 | 모든 실행 경로 적용(th-launch·job-start·watchd·protocol A/B/C·run/repl·SDK + **th 밖 직접 실행**: Claude hook) — AGENTS.md 규칙 4 | run/repl·protocol·SDK 워커 생성과 watchd 재시도·자동 계속 재실행의 공통 사건 측정; th-launch는 감시 부모 프로세스 없이 실행 이후 REPORT 첫 줄의 결과 코드를 별도 기록하고 실제 종료 코드는 알 수 없으면 unknown; 전체 모델 세션과 watchd 자동 감지 일부 미실측 (`design/designs/interception_matrix.md`) |
 | C1 | 우회 환경변수(TH_CROSSCHECK_SKIP, TH_CANARY_SKIP, TH_PATHS_SKIP) 금지. main merge·push는 승인 범위 안에서만. kill·삭제는 승인 필요 | 상시 |
+| R16 | **제1원칙**: 구현하는 모든 기능은 전역 설정으로 어디서든 실행된다. **제2원칙**: 앞으로 만들 모든 기능도 th로 가로채기할 수 있게 만든다 (R2·R15 상위 원칙) | 12-03 |
 
 ## 2. 구현 상태
 
@@ -44,16 +45,18 @@
 | R9 | 쿼터 잠금 `expires=`(메시지 시각+5분, 기본 12h, 용량 15분), 자정 넘김 다음 날 보정, 기존 잠금 작성+12h | **main 반영** | `src/team_harness/quota_lock.py` |
 | R10 | 자동 재시도 실패 알림 작업·종류·사유 기준 1회 | **main 반영** | `scripts/th-watch-lib.sh` |
 | R10 | 검수 실패 알림에 FAIL 항목의 원인 표시 | **main 반영** | `scripts/th-watchd.sh` |
-| R3 | REPORT 첫 줄·저널 결정 줄 정확 형식 판정, 누락·오형식=1; result_guard.py(미반영 A07)는 반영 시 새 방향(0=성공·2=실패)으로 | 통합 커밋(미반영) | `src/team_harness/result_guard.py` |
+| R3 | REPORT 첫 줄·저널 결정 줄 정확 형식 판정(0=성공·1=보류·2=실패, 누락·오형식=1) | **main 반영** | `03ce156` (`src/team_harness/result_guard.py`) |
 | R1 일부 | 결과 2 REPORT·결과 0/2 실험 종료의 자동 독립 검증 연결(K55, TH-D64): watchd·관찰 post가 공통 auto_adopt 호출; 단순 FAILED 제외, 1회 표식·중단/ship/검증자 제외·TH_AUTO_ADOPT=0; 쿼터 잠금은 대기 알림(정기 재시도는 후속) | K55 구현·격리 재현 | auto_adopt.py, result_guard.py, exec_pipeline.py, th-watchd.sh |
 | R1 일부 | 실험 지시서 `## 입력 반영`·`## 대조군` 필수(TH_BRIEF_OK로 우회 불가) | 통합 커밋(미반영) | `src/team_harness/brief_check.py` |
-| R5 | 같은 작업 폴더의 완료 판정 2회 상한. 3번째는 사용자 승인 내용이 없으면 rc=2와 판단 요청 알림 | 구현 (TH-D64; 배포 전) | `src/team_harness/crosscheck.py` |
+| R5 | 같은 작업 폴더의 완료 판정 2회 상한(K56). 3번째는 사용자 승인 내용이 없으면 rc=2와 판단 요청 알림 | **main 반영** | `d7224a7` (`src/team_harness/crosscheck.py`) |
+| R6 일부 | 새 TH-D 결정 push 시 채택된 `Crosscheck:` trailer·영수증 검증 | **main 반영** | `42ddc9c`, `965f326`, `16b681f` (`.githooks/pre-push`, `src/team_harness/adoption_gate.py`) |
 | R6 | main push 범위에 `Crosscheck:` 또는 `Verify-Exempt:` trailer 필수(team-harness 저장소만) | 통합 커밋(미반영) | `.githooks/pre-push` |
 | R12 | DONE 뒤 증거 변경에도 FAIL+반례 보존(PASS는 엄격), FAIL 문구는 실제 FAIL 항목, 테스트 TH_NO_DAEMON 기본, TH_ONCE crosscheck 제외, adopt_brief 경로 오인 수정 | 통합 커밋에 cherry-pick(미반영) | 30220b6, a6b4887 |
 | R12 | watch 디렉터리·잠금 파일이 사라지면 watchd 자기 종료 | main 반영: fix(R12): stop watchd when its watch directory or lock is replaced | 0ecc0b3 |
 | R7 일부 | 저널(코디네이터 work_log) 중요 결정·결과 2(실패류; 미반영 A07 result_guard.py는 반영 시 새 방향으로 전환) → 자동 검증. 줄 내용 해시 집합 커서 | **구현됐으나 기본 꺼짐**(`.team-harness/journal-auto-verify`=true일 때만) | result_guard.py, `scripts/journal-hook.sh` |
 | R1·R4·R7·R14·R15 나머지 | 설계 v2 1~3단계: `verify_policy.toml`, 장부 `verify/events.jsonl`, 심각도 수치 기준, case.json 재실행 판정, 제3 검토자 1명, 자동 수정 1회, 장시간 작업 전 검증, 직접 수정 코드 첫 결과 검증, merge·push·배포·삭제 전 관문(전역), Stop hook(결과 없이 턴 종료 차단), run/repl 최종 게이트, 21시 일일 목록, 지시서에 결과 코드 뜻 자동 삽입, VERIFIED/VALIDATED, 메커니즘 측정 게이트, 요구사항 ID | **미구현** | 설계 v2 |
 | R2 | 전역 배포 | **미실행**(승인 필요) | th-sync |
+| R16 | 제1원칙(전역 적용)·제2원칙(가로채기 가능) 최상위 기준 명시 | 문서 반영(AGENTS.md 0장·전역 원칙 블록) / 강제: brief_check·worker_digest 적용 경로 경고, pre-push paths_check(새 TH-D만) | `AGENTS.md`, `templates/global_principles_block.md`, `04534b0` (`src/team_harness/paths_check.py`) |
 
 ## 3. 실패·반례·알려진 한계 (해결 전 반영 금지 여부 표시)
 
