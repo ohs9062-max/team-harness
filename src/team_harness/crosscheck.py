@@ -223,8 +223,11 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
     if not path.is_dir():
         raise ValueError(f"파일 또는 폴더가 없습니다: {path}")
     result: dict[str, str] = {}
+    worktrees = {p for p in (path, *path.parents) if (p / ".git").exists()}
     for root, dirs, names in os.walk(path, followlinks=False):
         base = Path(root)
+        if (base / ".git").exists():
+            worktrees.add(base)
         dirs[:] = sorted(
             d
             for d in dirs
@@ -239,6 +242,8 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
                 dirs.remove(name)
         for name in sorted(names):
             p = base / name
+            if name in volatile and any(base.is_relative_to(w) for w in worktrees):
+                continue
             if p.is_symlink():
                 result[str(p.relative_to(path))] = "symlink:" + os.readlink(p)
                 continue

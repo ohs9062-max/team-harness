@@ -59,6 +59,27 @@ def test_adopt_snapshot_records_fifo(tmp_path: Path) -> None:
     }
 
 
+def test_adopt_snapshot_ignores_nested_worktree_bookkeeping(git_repo: Path) -> None:
+    before = cc.adopt_snapshot(git_repo, git_repo)
+    nested = git_repo / "nested"
+    nested.mkdir()
+    (nested / "STATUS").write_text("progress")
+    (nested / "WORKLOG.md").write_text("work")
+    assert cc.adopt_snapshot(git_repo, git_repo) == before
+    (git_repo / "tracked").write_text("changed")
+    after = cc.adopt_snapshot(git_repo, git_repo)
+    assert [key for key in after if before.get(key) != after[key]] == ["tracked"]
+
+
+def test_adopt_snapshot_keeps_nested_bookkeeping_outside_worktree(
+    tmp_path: Path,
+) -> None:
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (nested / "STATUS").write_text("evidence")
+    assert "nested/STATUS" in cc.adopt_snapshot(tmp_path, tmp_path)
+
+
 @pytest.mark.parametrize("replacement", ["symlink", "fifo"])
 def test_adopt_snapshot_handles_replacement_after_lstat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacement: str

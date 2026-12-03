@@ -113,6 +113,7 @@
 | K23 | design 디렉터리 source의 채택 영수증에 decisions.md 대상 누락 | `src/team_harness/adoption_gate.py` | 해결 (커밋: fix(R6,K23): bind design directory receipt subject) |
 | K22 | Claude hook 실행 감싸기(P1)는 `&&`·`;`·`\|`·`&` 복합 셸 명령을 감싸지 않고 원래대로 실행(`exec_map.py:14`) | `_outputs/p1_claude_hook_20261125_v2/.th_adopt/terra/VERDICT.md` | 공통 분류기에서 복합 명령 구간별 가로채기 구현; 끝의 단독 `&` 및 명령 치환을 분류하고 백그라운드 래퍼로 종료 코드를 기록; 중간 `&`는 기존 처리 유지; 큰따옴표 안의 명령 치환도 원문에서 추출해 재귀 분류(깊이 3); 더 깊은 치환은 분류되지 않을 수 있음. 인용된 `&&`·`;`도 구분자로 볼 수 있음(`echo "&&" python train.py` 과잉 감싸기); 복합 구간의 사용자 규칙은 인용 정규화 후 적용; 셸 주석(`#`) 안의 대상도 감쌀 수 있음 |
 | K55 | 종료 판정 result_guard 호출처가 없어 결과 2·실험 결론의 독립 검증이 수동 실행에 의존 | 수정 전 test_auto_adopt.py: 자동 발동 3건 실패 | 공통 auto_adopt를 watchd 종료 분기·관찰 post에 연결; 격리 HOME/모델 스텁·preflight 검수, 채택 검증 대기 |
+| K57 | 검증 중 worktree 하위 STATUS 등 harness 기록이 증거 변경으로 판정됨 | 격리 worktree에서 src/STATUS 추가 전후 스냅샷 비교 | worktree 하위 bookkeeping 제외; 추적 소스 변경은 감지 |
 
 ## 4. 오늘의 진행 원칙 (R13)
 
