@@ -36,10 +36,13 @@
 | C1 | 우회 환경변수(TH_CROSSCHECK_SKIP, TH_CANARY_SKIP, TH_PATHS_SKIP) 금지. main merge·push는 승인 범위 안에서만. kill·삭제는 승인 필요 | 상시 |
 | R16 | **제1원칙**: 구현하는 모든 기능은 전역 설정으로 어디서든 실행된다. **제2원칙**: 앞으로 만들 모든 기능도 th로 가로채기할 수 있게 만든다 (R2·R15 상위 원칙) | 12-03 |
 
+| R17 | 문서 지도에 따라 필요한 시점에 세션별 문서 읽기 알림을 제공하고 압축 후 초기화 | 12-03 |
+
 ## 2. 구현 상태
 
 | ID | 내용 | 상태 | 위치 |
 |---|---|---|---|
+| K59 | R17 문서 지도 기반 알림 | **구현·검증 중** | `src/team_harness/doc_triggers.py` |
 | R11 | 손실 리포트: 디렉터리 아닌 owner 정규화, 루트별 실패 격리, report.last 기록 | **main 반영** | 376283a |
 | R8 | `th-stop.sh` + `STOPPED_BY_USER` 표식, watchd 자동 재시도·계속·롤오버·자동 검증 차단, 수동 th-launch 시 해제, 부모 정지 시 하위 검증 워커 정지 | **main 반영** | `scripts/th-stop.sh`, `src/team_harness/task_stop.py` |
 | R9 | 쿼터 잠금 `expires=`(메시지 시각+5분, 기본 12h, 용량 15분), 자정 넘김 다음 날 보정, 기존 잠금 작성+12h | **main 반영** | `src/team_harness/quota_lock.py` |

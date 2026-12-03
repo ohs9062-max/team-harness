@@ -144,6 +144,14 @@ def test_full_deployment_installs_hooks_and_reports_drift(
     assert (home / ".local/bin/th-sync.sh").is_symlink()
     assert (home / ".claude/hooks/image_guard.py").is_file()
     assert (home / ".codex/hooks.json").is_file()
+    entries = json.loads((home / ".claude/settings.json").read_text())["hooks"][
+        "PreToolUse"
+    ]
+    assert any(
+        entry.get("matcher") == "^(Write|Edit)$"
+        and any("th-exec-pipeline.py" in hook["command"] for hook in entry["hooks"])
+        for entry in entries
+    )
     assert (home / ".team-harness/config.toml").is_file()
     assert (home / ".team-harness/deployment.json").stat().st_mode & 0o777 == 0o600
     (home / ".local/bin/th-sync.sh").unlink()

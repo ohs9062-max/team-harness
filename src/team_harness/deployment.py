@@ -330,6 +330,28 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
             )
             if setup.returncode:
                 raise RuntimeError(f"{name}: {setup.stderr.strip()}")
+        # Extend the installed Claude pre-hook without changing the Bash matcher.
+        claude_settings = stage / ".claude/settings.json"
+        claude_data = json.loads(claude_settings.read_text())
+        pre_entries = claude_data.setdefault("hooks", {}).setdefault("PreToolUse", [])
+        bash_entry = next(
+            entry
+            for entry in pre_entries
+            if entry.get("matcher") == "^Bash$"
+            and any(
+                "th-exec-pipeline.py" in item.get("command", "")
+                for item in entry.get("hooks", [])
+            )
+        )
+        exec_hook = next(
+            item
+            for item in bash_entry["hooks"]
+            if "th-exec-pipeline.py" in item.get("command", "")
+        )
+        pre_entries.append({"matcher": "^(Write|Edit)$", "hooks": [exec_hook.copy()]})
+        claude_settings.write_text(
+            json.dumps(claude_data, ensure_ascii=False, indent=2) + "\n"
+        )
         codex_hook = stage / ".codex/hooks/th-exec-pipeline.py"
         codex_hook.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(root / "scripts/hooks/th-exec-pipeline.py", codex_hook)

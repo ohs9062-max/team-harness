@@ -109,6 +109,7 @@ def test_codex_hook_rewrite_and_cleanup(
     monkeypatch.delenv("TH_ROLE", raising=False)
     monkeypatch.delenv("TH_EXEC_WRAP", raising=False)
     monkeypatch.setattr(hook, "ancestor_is_th", lambda: False)
+    monkeypatch.chdir(tmp_path)
     for i, command in enumerate(("codex exec hi", "python train.py", "ls")):
         payload = {
             "hook_event_name": "PreToolUse",

@@ -12,6 +12,8 @@ owner=$(project_owner "$workspace")
 inbox="$owner/.claude/inbox.md"
 
 if [[ ${1:-} != prompt ]]; then
+  session_payload=$(cat)
+  printf '%s' "$session_payload" | th_python "$script_dir/../src/team_harness/doc_triggers.py" "$workspace" || true
   status="$workspace/.claude/current_status.md"
   [[ -f $status ]] || status="$owner/.claude/current_status.md"
   if [[ -f $status ]]; then
@@ -42,7 +44,7 @@ if [[ ${1:-} == prompt ]]; then
   fi
   printf '%s\n' "$current_size" > "$offset_file"
 else
-  th_python "$script_dir/../src/team_harness/policy_notice.py" "$workspace" --session-start || true
+  printf '%s' "$session_payload" | th_python "$script_dir/../src/team_harness/policy_notice.py" "$workspace" --session-start || true
   if (( $# == 0 )) && [[ -f $inbox ]]; then
     printf '## inbox (최근)\n'
     tail -n 10 "$inbox"

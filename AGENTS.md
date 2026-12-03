@@ -18,7 +18,7 @@ team-harness는 **사용자의 모든 AI 에이전트 작업에 붙는 전역 �
 - 해결하려는 문제: AI 코디네이터·워커가 ① 결과를 확인하지 않고 "완료/효과 없음/원인 아님"을 보고하고, ② 같은 실수를 반복하고, ③ 사용자가 매번 "이거 검증해", "th 밖에도 적용해"라고 다시 말해야 하는 것.
 - 목표: **사용자가 지시하지 않아도 정책과 코드가 자동으로** 실행을 기록하고, 위험을 막고, 중요한 결과를 검증하고, 사실로 확인된 심각한 문제만 사용자에게 올린다.
 - 검증 대상에는 **코디네이터 자신**도 포함된다: 지시 오인, 워커 보고를 확인 없이 수용, 코디네이터가 직접 돌린 실험·결론(예: 2026-11-25 robot3 — 학습을 직접 돌리고 중간 신호 측정 없이 "효과 없음" 보고).
-- 사용자 요구 전체·구현 상태·알려진 결함: `design/requirements.md` (요구 ID R1~R15, 결함 K1~). **작업 전에 읽고, 지시서·REPORT·커밋에 R/K 번호를 인용한다.**
+- 사용자 요구 전체·구현 상태·알려진 결함: `design/requirements.md` (요구 ID R1~, 결함 K1~). **문서 지도에 따른 알림이 오면 해당 절을 읽고 지시서·REPORT·커밋에 R/K 번호를 인용한다.**
 
 ## 2. 무엇을 만드는가 — 가로채기 공통 파이프라인 (제2원칙의 구현 구조)
 
@@ -107,13 +107,15 @@ bash scripts/th-test.sh src/tests/test_x.py -q                                  
 
 ## 9. 문서 지도
 
-| 문서 | 내용 |
-|---|---|
-| `design/requirements.md` | 사용자 요구·구현 상태·알려진 결함 (진행 상황의 정본) |
-| `design/designs/operating_policy.md` | 운영 정책 상세(모델·읽기·재실행·검증·실험·배포). 전역 `~/.team-harness/operating_policy.md`로 배포 |
-| `design/decisions.md` | 결정 기록(TH-D1~). 의도된 결정을 바꾸려면 여기에 제안하고 바꾼다. 코드에서 몰래 위배하지 않는다 |
-| `design/designs/` | 구속력 있는 설계. 맥락 없는 사람이 읽어도 이해되게 쓴다(무엇·왜·어디 코드) |
-| `design/harness_protocol/` | MODE A/B/C 정본 |
-| `docs/upstream/` | upstream 원문(참고용, 구속력 없음) |
+| 문서 | 내용 | 읽을 때 |
+|---|---|---|
+| `design/requirements.md` | 사용자 요구·구현 상태·알려진 결함 | 지시서 |
+| `design/designs/operating_policy.md` | 운영 정책 상세 | 실험, 지시서 |
+| `design/decisions.md` | 결정 기록 | push, 수정:src/** |
+| `design/designs/` | 구속력 있는 설계 | 수정:src/** |
+| `design/harness_protocol/` | MODE A/B/C 정본 | th protocol |
+| `docs/upstream/` | upstream 원문(참고용, 구속력 없음) | |
+
+세션 시작엔 이 표만, 문서 본문은 알림이 올 때 해당 절만 읽는다.
 
 `.claude/`(current_status·work_log)와 코디네이터 메모리는 코디네이터 세션 상태일 뿐이다. **원칙·요구의 정본은 이 파일과 추적표**이며, 새 원칙이 생기면 이 파일에 쓴다.

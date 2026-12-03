@@ -60,7 +60,9 @@ def write_status(workspace: Path, content: str):
 @pytest.mark.parametrize(
     "arg", [(), ("compact",), ("resume",), ("clear",), ("startup",)]
 )
-def test_linked_worktree_falls_back_to_owner(tmp_path: Path, repositories, arg):
+def test_linked_worktree_falls_back_to_owner(
+    tmp_path: Path, repositories: tuple[Path, Path], arg: tuple[str, ...]
+):
     main, worktree = repositories
     status = write_status(main, "owner status\n")
     assert run_hook(tmp_path, worktree, *arg).startswith(
@@ -68,7 +70,9 @@ def test_linked_worktree_falls_back_to_owner(tmp_path: Path, repositories, arg):
     )
 
 
-def test_worktree_status_takes_precedence(tmp_path: Path, repositories):
+def test_worktree_status_takes_precedence(
+    tmp_path: Path, repositories: tuple[Path, Path]
+):
     main, worktree = repositories
     write_status(main, "owner status\n")
     status = write_status(worktree, "local status\n")
@@ -77,7 +81,7 @@ def test_worktree_status_takes_precedence(tmp_path: Path, repositories):
     assert "owner status" not in output
 
 
-def test_normal_repository_and_worker(tmp_path: Path, repositories):
+def test_normal_repository_and_worker(tmp_path: Path, repositories: tuple[Path, Path]):
     main, worktree = repositories
     status = write_status(main, "normal status\n")
     assert run_hook(tmp_path, main, "compact").startswith(

@@ -6,6 +6,7 @@ from datetime import UTC
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import sys
@@ -14,6 +15,7 @@ sys.path.insert(
     0,
     os.environ.get("TH_HARNESS_SRC", str(Path(__file__).resolve().parents[2] / "src")),
 )
+from team_harness.doc_triggers import events, reminders
 from team_harness.exec_map import classify
 from team_harness.exec_map import split_background
 from team_harness.exec_pipeline import ExecEvent
@@ -52,6 +54,29 @@ def state_path(payload):
     )
 
 
+def emit_notices(notices, agy=False):
+    if notices:
+        if agy:
+            print(
+                json.dumps(
+                    {"decision": "allow", "reason": "\n".join(notices)},
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(
+                json.dumps(
+                    {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PreToolUse",
+                            "additionalContext": "\n".join(notices),
+                        }
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+
 def main(payload, codex=False, agy=False):
     if agy:
         call = payload.get("toolCall", {})
@@ -65,17 +90,40 @@ def main(payload, codex=False, agy=False):
             "tool_response": payload.get("error", ""),
         }
     event_name = payload.get("hook_event_name")
-    if (
-        payload.get("tool_name") != "Bash"
-        or os.environ.get("TH_ROLE") == "worker"
-        or ancestor_is_th()
-    ):
+    if os.environ.get("TH_ROLE") == "worker" or ancestor_is_th():
+        return
+    tool = payload.get("tool_name")
+    notices = []
+    if event_name == "PreToolUse" and tool in ("Bash", "Write", "Edit"):
+        inputs = payload.get("tool_input", {})
+        command = inputs.get("command", "")
+        path = inputs.get("file_path") if tool in ("Write", "Edit") else None
+        triggered = events(command, path)
+        if (
+            path
+            and Path(path).name == "task.md"
+            and re.search(
+                r"(?m)^\s*kind\s*:\s*experiment\s*$",
+                inputs.get("content", "") + "\n" + inputs.get("new_string", ""),
+            )
+        ):
+            triggered.append("실험")
+        for trigger in triggered:
+            notices.extend(
+                reminders(
+                    payload.get("cwd", os.getcwd()),
+                    trigger,
+                    str(payload.get("session_id", "")),
+                    path,
+                )
+            )
+        if tool != "Bash" or not classify(command):
+            emit_notices(notices, agy)
+            return
+    if tool != "Bash":
         return
     if event_name == "PreToolUse":
-        command = payload.get("tool_input", {}).get("command", "")
         kind = classify(command)
-        if not kind:
-            return
         event = ExecEvent(
             tool="agy" if agy else shlex.split(command)[0],
             role=os.environ.get("TH_ROLE", ""),
@@ -88,6 +136,7 @@ def main(payload, codex=False, agy=False):
         if os.environ.get("TH_EXEC_WRAP") == "0":
             event.route = "agy_hook_disabled" if agy else "claude_hook_disabled"
             run_pre(event)
+            emit_notices(notices, agy)
             return
         state = state_path(payload)
         event.task = str(watch_dir() / "claude-jobs" / event.event_id)
@@ -111,6 +160,7 @@ def main(payload, codex=False, agy=False):
             return
         mode = payload.get("permission_mode")
         if codex and mode not in ("default", "bypassPermissions"):
+            emit_notices(notices, agy)
             return
         task = Path(event.task)
         reissue = codex and mode == "default"
@@ -159,7 +209,11 @@ def main(payload, codex=False, agy=False):
         if agy:
             print(
                 json.dumps(
-                    {"decision": "allow", "overwrite": {"CommandLine": new_command}},
+                    {
+                        "decision": "allow",
+                        "overwrite": {"CommandLine": new_command},
+                        **({"reason": "\n".join(notices)} if notices else {}),
+                    },
                     ensure_ascii=False,
                 )
             )
@@ -170,7 +224,11 @@ def main(payload, codex=False, agy=False):
         }
         if codex:
             output["permissionDecision"] = "allow"
-        warnings = event.warnings + [r.message for r in results if r.code and r.message]
+        warnings = (
+            notices
+            + event.warnings
+            + [r.message for r in results if r.code and r.message]
+        )
         if warnings:
             output["additionalContext"] = "\n".join(warnings)
         print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
