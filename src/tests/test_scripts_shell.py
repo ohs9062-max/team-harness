@@ -1693,7 +1693,7 @@ def test_th_watch_verify_common_checks_root_md(test_env: dict):
 
 
 def test_th_watch_verify_uv_lock_warning_not_failure(test_env: dict):
-    """B. 보조 검수 공통 검사: uv.lock 변경은 금지가 아니라 '검토 필요' 경고로 VERIFIED 처리."""
+    """B. 보조 검수 공통 검사: uv.lock 변경은 금지가 아니라 '검토 필요' 경고로 VERIFY_NONE 처리."""
     repo_dir = test_env["tmp_path"] / "git_repo_lock"
     repo_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(
@@ -1725,8 +1725,9 @@ def test_th_watch_verify_uv_lock_warning_not_failure(test_env: dict):
     )
     assert res.returncode == 0
     assert "검수 통과" in res.stdout
-    assert (task_dir / "VERIFIED").is_file()
-    content = (task_dir / "VERIFIED").read_text(encoding="utf-8")
+    assert (task_dir / "VERIFY_NONE").is_file()
+    assert not (task_dir / "VERIFIED").exists()
+    content = (task_dir / "VERIFY_NONE").read_text(encoding="utf-8")
     assert "uv.lock" in content
     assert "검토 필요" in content or "warning" in content.lower()
 

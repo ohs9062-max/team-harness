@@ -223,3 +223,62 @@ def test_empty_message_gets_notice_format(
     )
     observed_verify.launch(tmp_path, "ended", "owner", "route", "")
     assert re.match(r"^\d{4}-\d\d-\d\d \d\d:\d\d \| .+ \| 관찰 종료 \|", notices[0])
+
+
+def test_stale_warn_result_overrides_fresh_legacy_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime
+    from datetime import timedelta
+    from datetime import UTC
+    import os
+
+    (tmp_path / "task.md").write_text("## 검수\n```bash\ntrue\n```\n")
+    result = tmp_path / "verify_result.json"
+    result.write_text(json.dumps({"overall": "WARN"}))
+    old = (datetime.now(UTC) - timedelta(seconds=30)).timestamp()
+    os.utime(result, (old, old))
+    (tmp_path / "VERIFIED").write_text("[WARN]")
+    notices = []
+    monkeypatch.setattr(
+        observation_events, "_append", lambda *args: notices.append(args[2])
+    )
+    monkeypatch.setattr(state_index, "update", lambda **kwargs: None)
+    observed_verify.run(
+        tmp_path,
+        (datetime.now(UTC) - timedelta(seconds=10)).isoformat(),
+        "owner",
+        "route",
+        "finished",
+    )
+    assert "판정 보류 (결과 1)" in notices[0]
+    assert json.loads(result.read_text())["overall"] == "WARN"
+
+
+def test_marker_without_result_runs_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime
+    from datetime import timedelta
+    from datetime import UTC
+
+    from team_harness import worker_digest
+
+    (tmp_path / "task.md").write_text("## 검수\n```bash\ntrue\n```\n")
+    (tmp_path / "VERIFIED").write_text("[WARN]")
+    notices = []
+    monkeypatch.setattr(
+        observation_events, "_append", lambda *args: notices.append(args[2])
+    )
+    monkeypatch.setattr(state_index, "update", lambda **kwargs: None)
+    monkeypatch.setattr(
+        worker_digest, "verify", lambda *args, **kwargs: ({"overall": "WARN"}, "")
+    )
+    observed_verify.run(
+        tmp_path,
+        (datetime.now(UTC) - timedelta(seconds=10)).isoformat(),
+        "owner",
+        "route",
+        "finished",
+    )
+    assert "판정 보류 (결과 1)" in notices[0]

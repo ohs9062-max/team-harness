@@ -87,7 +87,14 @@ def test_three_tasks_and_immutable_verdicts(
         assert (task / "verify_result.txt").read_text() in digest
         assert "\n6\n" not in digest
         assert (
-            task / ("VERIFY_FAILED" if expected == "FAIL" else "VERIFIED")
+            task
+            / (
+                "VERIFY_FAILED"
+                if expected == "FAIL"
+                else "VERIFIED"
+                if expected == "PASS"
+                else "VERIFY_NONE"
+            )
         ).is_file()
     assert shell("th-watchd.sh").returncode == 0
     assert workers.read_text() == before
@@ -687,3 +694,42 @@ def test_deliver_verification_fail_reason(
     assert inbox.count("검증 결과") == 1
     assert f" | 완료 | {expected}\n" in inbox
     assert "verify passed" not in inbox
+
+
+@pytest.mark.parametrize(
+    ("event", "expected", "marker"),
+    [
+        ("stall", "WARN", "VERIFY_NONE"),
+        ("done", "PASS", "VERIFIED"),
+        ("dead", "FAIL", "VERIFY_FAILED"),
+    ],
+)
+def test_verification_marker_matches_verdict(
+    tmp_path: Path,
+    sandbox: tuple[Path, Path, Path],
+    event: str,
+    expected: str,
+    marker: str,
+):
+    task = make_task(tmp_path, "marker")
+    result, _ = wd.verify(task, event)
+    assert result["overall"] == expected
+    assert {p.name for p in task.iterdir()} & {
+        "VERIFIED",
+        "VERIFY_NONE",
+        "VERIFY_FAILED",
+    } == {marker}
+
+
+def test_pass_wins_skip_tie(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    task = tmp_path / "tie"
+    task.mkdir()
+    monkeypatch.setattr(wd, "check_state", lambda task: wd.item("SKIP", "skip"))
+    monkeypatch.setattr(wd, "check_artifacts", lambda task: wd.item("PASS", "pass"))
+    monkeypatch.setattr(wd, "check_numeric", lambda task: wd.item("SKIP", "skip"))
+    monkeypatch.setattr(
+        wd, "check_script", lambda task, force=False: wd.item("SKIP", "skip")
+    )
+    monkeypatch.setattr(wd, "check_hooks", lambda task: {})
+    assert wd.verify(task)[0]["overall"] == "PASS"
+    assert (task / "VERIFIED").is_file()

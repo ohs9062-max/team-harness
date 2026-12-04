@@ -510,7 +510,10 @@ def verify(
                     "stall": "STATUS·산출물·CPU가 감시 임계시간 동안 변화 없음",
                 }[event],
             )
-        overall = max((v["verdict"] for v in checks.values()), key=lambda v: RANK[v])
+        overall = max(
+            (v["verdict"] for v in checks.values()),
+            key=lambda v: (RANK[v], v == "PASS"),
+        )
         if overall != "FAIL" and all(
             check["verdict"] == "SKIP"
             for name, check in checks.items()
@@ -540,7 +543,7 @@ def verify(
             "VERIFY_FAILED"
             if overall == "FAIL"
             else "VERIFY_NONE"
-            if overall == "WARN 검증 없음"
+            if overall != "PASS"
             else "VERIFIED"
         )
         for other in ("VERIFIED", "VERIFY_NONE", "VERIFY_FAILED"):

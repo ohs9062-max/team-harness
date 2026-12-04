@@ -97,25 +97,12 @@ def run(task: Path, ended_at: str, owner: str, route: str, message: str) -> None
                 and marker.stat().st_mtime
                 >= datetime.fromisoformat(ended_at).timestamp()
             )
-            if fresh:
+            if fresh or (marker_fresh and result_path.is_file()):
                 result = json.loads(result_path.read_text(encoding="utf-8"))
                 text = (
                     (task / "verify_result.txt").read_text(encoding="utf-8")
                     if (task / "verify_result.txt").exists()
                     else ""
-                )
-                verification = (result, text)
-            elif marker_fresh:
-                text = marker.read_text(encoding="utf-8")
-                result = {
-                    "task_dir": str(task),
-                    "timestamp": datetime.now().strftime("%F %T"),
-                    "overall": "PASS",
-                    "items": {},
-                }
-                result_path.write_text(
-                    json.dumps(result, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
                 )
                 verification = (result, text)
             else:
