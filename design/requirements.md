@@ -151,3 +151,5 @@
 - (P0) 공통 사건·단계 API와 PATH shim pre 및 관찰 종료 post를 연결했다. 직접 exec의 종료 코드는 미관찰이며, 다른 가로채기 지점은 후속 단위다.
 
 - 알려진 한계: 셸 직접 실행의 PATH shim은 출력 사본을 job.log에 남기지 않는다.
+
+| K66 | WARN 등 PASS가 아닌 검수에 VERIFIED 표지 및 관찰 종료 PASS 오보고 | 수정 전후 격리 재현 | PASS만 VERIFIED, FAIL은 VERIFY_FAILED, 그 외 VERIFY_NONE; 관찰 종료는 기존 판정 우선 (TH-D69) |

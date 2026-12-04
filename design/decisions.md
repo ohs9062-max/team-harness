@@ -1040,3 +1040,13 @@ adopt는 보존된 검증과 현재 검증에서 실행 실패가 아닌 검증�
 | 실행 차단 변경 없음 | 실행 차단 변경 없음 | 없음 | 없음 | 없음 | 실행 차단 변경 없음 | 없음 | 없음 | 없음 | `ths`와 `ths -w` 상태 화면 |
 
 제한: `Resets in 102h`는 공통 함수가 해석하지 않아 기본 12시간을 적용한다.
+
+## TH-D69. PASS 검수만 VERIFIED 표지를 기록한다 (R3, K66)
+
+공통 `verify()`는 전체 판정 PASS에만 `VERIFIED`, FAIL에는 `VERIFY_FAILED`, WARN·SKIP 등 나머지는 `VERIFY_NONE`을 기록한다. SKIP과 PASS의 순위가 같으면 PASS를 선택한다. 관찰 종료에서 기존 결과가 있으면 그 판정을 우선하며 표지만 있으면 강제 재검증한다. 이전 버전이 남긴 표지는 자동 재분류하지 않는다.
+
+### 적용 경로:
+
+| th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | git hook | th 밖(직접 실행) |
+|---|---|---|---|---|---|---|---|---|---|
+| 등록 후 watchd 검수 (`scripts/th-watch-lib.sh:613`, `src/team_harness/worker_digest.py:755`) | digest 및 stop_policy 공통 verify (`src/team_harness/worker_digest.py:755`, `src/team_harness/stop_policy.py:110`, `:122`) | 내장 실행 저널 자체는 verify 미사용 (`src/team_harness/cli.py:617`); spawner 워커는 별도 관찰 검수 | mode C spawner 종료 post → 관찰 검수 (`src/team_harness/protocol/mode_c.py:437`, `src/team_harness/agents/spawner.py:331`, `src/team_harness/launch_pipeline.py:52`) | agent_tools spawner 종료 post → 관찰 검수 (`src/team_harness/tools/agent_tools.py:1477`, `src/team_harness/agents/spawner.py:331`) | 등록된 `path_shim` post는 watchd 처리 (`src/team_harness/launch_shim.py:205`, `:226`, `src/team_harness/exec_pipeline.py:379`) | 등록된 `claude_hook` post는 watchd 처리 (`scripts/hooks/th-exec-pipeline.py:133`, `:263`, `src/team_harness/exec_pipeline.py:379`); 관찰 종료 사건은 공통 post (`src/team_harness/observation_events.py:305`) | 관찰 종료 사건의 post → 관찰 검수 (`src/team_harness/observation_events.py:305`, `src/team_harness/exec_pipeline.py:382`) | 제외 (`src/team_harness/exec_pipeline.py:377`) | `bash scripts/th-verify.sh <폴더>` → 공통 verify (`scripts/th-verify.sh:9`, `src/team_harness/worker_digest.py:806`) |
