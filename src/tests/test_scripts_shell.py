@@ -2980,10 +2980,10 @@ def test_th_status_sectioned_table_and_formatting(test_env: dict):
     for p in t_status_done.iterdir():
         os.utime(p, (sd_ts, sd_ts))
 
-    # Quota lock with unlock time
+    # Quota lock with a future expiry
+    quota_expiry = int(now_ts + 3600)
     (test_env["watch_dir"] / "quota_lock.codex").write_text(
-        "2026-10-19 10:06 | task | You've hit your usage limit ... try again at 1:50 PM\n",
-        encoding="utf-8",
+        f"task | expires={quota_expiry}\n", encoding="utf-8"
     )
 
     proc = subprocess.Popen(["sleep", "30"], env=test_env["env"])
@@ -3026,7 +3026,9 @@ def test_th_status_sectioned_table_and_formatting(test_env: dict):
         assert "38분 전" in out
         assert "2시간 전" in out
         assert "50분 전" in out
-        assert "codex 잠김(13:50 해제)" in out
+        unlock = time.localtime(quota_expiry)
+        fmt = "%H:%M" if unlock[:3] == time.localtime()[:3] else "%m-%d %H:%M"
+        assert f"codex 잠김({time.strftime(fmt, unlock)} 해제)" in out
 
         # East Asian Width alignment check across table rows
         def disp_w(s: str) -> int:

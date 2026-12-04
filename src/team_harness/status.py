@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     import time
     import unicodedata
 
+    from team_harness.quota_lock import lock_expiry
+
     spec = importlib.util.spec_from_file_location("worker_digest", argv[0])
     observer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(observer)
@@ -678,41 +680,17 @@ def main(argv: list[str] | None = None) -> int:
                     qpath = os.path.join(w_dir, fn)
                     if not os.path.isfile(qpath):
                         continue
-                    content = ""
                     try:
-                        content = (
-                            open(qpath, "r", encoding="utf-8", errors="replace")
-                            .read()
-                            .strip()
-                        )
+                        path = Path(qpath)
+                        content = path.read_text(encoding="utf-8", errors="replace")
+                        expiry = lock_expiry(path, content)
+                        now = datetime.now()
+                        if expiry <= now.timestamp():
+                            continue
+                        unlock = datetime.fromtimestamp(expiry)
+                        fmt = "%H:%M" if unlock.date() == now.date() else "%m-%d %H:%M"
+                        quota_parts.append(f"{rest} 잠김({unlock.strftime(fmt)} 해제)")
                     except OSError:
-                        pass
-                    unlock_str = ""
-                    m_ampm = re.search(
-                        r"(?:try again at|until|after)\s+(\d{1,2}):(\d{2})\s*(AM|PM)",
-                        content,
-                        re.IGNORECASE,
-                    )
-                    if m_ampm:
-                        hh = int(m_ampm.group(1))
-                        mm = m_ampm.group(2)
-                        ap = m_ampm.group(3).upper()
-                        if ap == "PM" and hh != 12:
-                            hh += 12
-                        elif ap == "AM" and hh == 12:
-                            hh = 0
-                        unlock_str = f"{hh:02d}:{mm} 해제"
-                    else:
-                        m_24 = re.search(
-                            r"(?:해제|until|try again at)\s*(\d{1,2}:\d{2})",
-                            content,
-                            re.IGNORECASE,
-                        )
-                        if m_24:
-                            unlock_str = f"{m_24.group(1)} 해제"
-                    if unlock_str:
-                        quota_parts.append(f"{rest} 잠김({unlock_str})")
-                    else:
                         quota_parts.append(f"{rest} 잠김")
             except OSError:
                 pass
