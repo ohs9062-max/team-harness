@@ -76,7 +76,9 @@ def test_hook_blocks_when_pre_stage_blocks(
     monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
     monkeypatch.delenv("TH_ROLE", raising=False)
     monkeypatch.delenv("TH_EXEC_WRAP", raising=False)
-    monkeypatch.setattr(hook, "ancestor_is_th", lambda: False)
+    monkeypatch.setattr(
+        "team_harness.proc_observer.has_ancestor_command", lambda *args, **kwargs: False
+    )
     monkeypatch.setattr(
         hook, "run_pre", lambda event: [StageResult("fake", 1, "blocked test", True)]
     )
@@ -108,7 +110,9 @@ def test_codex_hook_rewrite_and_cleanup(
     monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
     monkeypatch.delenv("TH_ROLE", raising=False)
     monkeypatch.delenv("TH_EXEC_WRAP", raising=False)
-    monkeypatch.setattr(hook, "ancestor_is_th", lambda: False)
+    monkeypatch.setattr(
+        "team_harness.proc_observer.has_ancestor_command", lambda *args, **kwargs: False
+    )
     monkeypatch.chdir(tmp_path)
     for i, command in enumerate(("codex exec hi", "python train.py", "ls")):
         payload = {
@@ -224,7 +228,9 @@ def test_agy_hook_payload_rewrite_and_post(
     monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
     monkeypatch.delenv("TH_ROLE", raising=False)
     monkeypatch.delenv("TH_EXEC_WRAP", raising=False)
-    monkeypatch.setattr(hook, "ancestor_is_th", lambda: False)
+    monkeypatch.setattr(
+        "team_harness.proc_observer.has_ancestor_command", lambda *args, **kwargs: False
+    )
     fixtures = root / "src/tests/fixtures/agy"
     pre = json.loads((fixtures / "pre.json").read_text())
     post = json.loads((fixtures / "post.json").read_text())
@@ -249,7 +255,9 @@ def test_agy_hook_payload_rewrite_and_post(
     hook.main(pre, agy=True)
     assert capsys.readouterr().out == ""
     monkeypatch.delenv("TH_ROLE")
-    monkeypatch.setattr(hook, "ancestor_is_th", lambda: True)
+    monkeypatch.setattr(
+        "team_harness.proc_observer.has_ancestor_command", lambda *args, **kwargs: True
+    )
     hook.main(pre, agy=True)
     assert capsys.readouterr().out == ""
 
@@ -282,7 +290,9 @@ def test_background_hook_rewrite(
     monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
     monkeypatch.delenv("TH_ROLE", raising=False)
     monkeypatch.delenv("TH_EXEC_WRAP", raising=False)
-    monkeypatch.setattr(hook, "ancestor_is_th", lambda: False)
+    monkeypatch.setattr(
+        "team_harness.proc_observer.has_ancestor_command", lambda *args, **kwargs: False
+    )
     command = "python3 train.py > /tmp/x.log 2>&1 &"
     hook.main(
         {

@@ -33,8 +33,11 @@ def _task(path: str) -> str | None:
     return None
 
 
-def has_ancestor_command(name: str) -> bool:
+def has_ancestor_command(
+    name: str | tuple[str, ...], max_args: int | None = None
+) -> bool:
     """Check process ancestry without reading or modifying process state."""
+    names = (name,) if isinstance(name, str) else name
     pid = os.getppid()
     boundary = os.environ.get("TH_ANCESTRY_BOUNDARY", "")
     seen: set[int] = set()
@@ -45,7 +48,9 @@ def has_ancestor_command(name: str) -> bool:
         try:
             base = Path("/proc") / str(pid)
             args = (base / "cmdline").read_bytes().split(b"\0")
-            if any(os.path.basename(os.fsdecode(arg)) == name for arg in args):
+            if any(
+                os.path.basename(os.fsdecode(arg)) in names for arg in args[:max_args]
+            ):
                 return True
             raw = (base / "stat").read_text()
             pid = int(raw[raw.rfind(")") + 2 :].split()[1])

@@ -30,25 +30,11 @@ def transcript_text(path):
     return last
 
 
-def ancestor_is_th():
-    pid = os.getppid()
-    for _ in range(64):
-        try:
-            names = [Path(x.decode(errors="replace")).name for x in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:2]]
-            if any(name in ("th-launch.sh", "th-job-start.sh") for name in names):
-                return True
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-            if pid <= 1:
-                break
-        except (OSError, ValueError, IndexError):
-            break
-    return False
-
-
 def main():
     from team_harness.answer_check import check
+    from team_harness.proc_observer import has_ancestor_command
 
-    if os.environ.get("TH_ROLE") == "worker" or any(os.environ.get(k) for k in ("TH_JOB_TASK", "TH_WORKER_OUTPUT_DIR")) or ancestor_is_th():
+    if os.environ.get("TH_ROLE") == "worker" or any(os.environ.get(k) for k in ("TH_JOB_TASK", "TH_WORKER_OUTPUT_DIR")) or has_ancestor_command(("th-launch.sh", "th-job-start.sh"), max_args=2):
         return
     payload = json.load(sys.stdin)
     agy = "--agy" in sys.argv

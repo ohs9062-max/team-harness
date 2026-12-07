@@ -26,23 +26,6 @@ from team_harness.exec_wrap import initialize_task
 from team_harness.workspace_archive import watch_dir
 
 
-def ancestor_is_th():
-    pid = os.getppid()
-    for _ in range(64):
-        try:
-            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-            names = [Path(x.decode(errors="replace")).name for x in args[:2]]
-            if any(name in ("th-launch.sh", "th-job-start.sh") for name in names):
-                return True
-            stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-            pid = int(stat[1])
-            if pid <= 1:
-                break
-        except (OSError, ValueError, IndexError):
-            break
-    return False
-
-
 def state_path(payload):
     key = str(payload.get("session_id", "")) + ":" + str(payload.get("tool_use_id", ""))
     if not payload.get("tool_use_id"):
@@ -78,6 +61,8 @@ def emit_notices(notices, agy=False):
 
 
 def main(payload, codex=False, agy=False):
+    from team_harness.proc_observer import has_ancestor_command
+
     if agy:
         call = payload.get("toolCall", {})
         payload = {
@@ -90,7 +75,7 @@ def main(payload, codex=False, agy=False):
             "tool_response": payload.get("error", ""),
         }
     event_name = payload.get("hook_event_name")
-    if os.environ.get("TH_ROLE") == "worker" or ancestor_is_th():
+    if os.environ.get("TH_ROLE") == "worker" or has_ancestor_command(("th-launch.sh", "th-job-start.sh"), max_args=2):
         return
     tool = payload.get("tool_name")
     notices = []

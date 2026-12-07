@@ -63,7 +63,9 @@ def test_hook_execution_has_one_shared_event(
     assert spec and spec.loader
     hook = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hook)
-    monkeypatch.setattr(hook, "ancestor_is_th", lambda: False)
+    monkeypatch.setattr(
+        "team_harness.proc_observer.has_ancestor_command", lambda *args, **kwargs: False
+    )
     payload = {
         "hook_event_name": "PreToolUse",
         "tool_name": "Bash",
