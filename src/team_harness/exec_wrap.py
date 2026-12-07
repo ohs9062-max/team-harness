@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -113,7 +114,64 @@ def execute(task: str | Path, argv: list[str], root: Path | None = None) -> int:
     return rc
 
 
+def _failure_reason(path: Path) -> str:
+    try:
+        with path.open("rb") as log:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(0, log.tell() - 65536))
+            lines = log.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    lines = [re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line) for line in lines]
+    lines = ["".join(c for c in line if c.isprintable()).strip() for line in lines]
+    lines = [line for line in lines if line]
+    if not lines:
+        return ""
+    reason = next(
+        (
+            line
+            for line in reversed(lines)
+            if re.search(
+                r"error|exception|오류|실패|not found|찾을 수 없음|no such file|denied|killed",
+                re.sub(
+                    r"\b(?:0\s+(?:errors?|fail(?:ed|ures?)?)|no\s+errors?)\b",
+                    "",
+                    line,
+                    flags=re.I,
+                ),
+                re.I,
+            )
+        ),
+        lines[-1],
+    )
+    reason = re.sub(
+        r"(?i)(authorization\s*:\s*)(?:bearer|basic)\s+\S+", r"\1[REDACTED]", reason
+    )
+    reason = re.sub(
+        r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+", r"\1 [REDACTED]", reason
+    )
+    reason = re.sub(
+        r"(?i)([\w-]*(?:token|password|passwd|secret|credential|authorization|api[_-]?key|비밀번호)[\w-]*[\"']?\s*[=:]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s,}]+)",
+        r"\1[REDACTED]",
+        reason,
+    )
+    reason = re.sub(
+        r"(?i)(--(?:password|passwd|token|secret|credential|api[_-]?key)\s+)(?:\"[^\"]*\"|'[^']*'|\S+)",
+        r"\1[REDACTED]",
+        reason,
+    )
+    reason = re.sub(r"(://)[^\s/@:]+:[^\s/@]+@", r"\1[REDACTED]@", reason)
+    reason = re.sub(
+        r"\b(?:sk-[A-Za-z0-9_-]+|ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|xox[a-z]-[A-Za-z0-9-]+|AKIA[A-Z0-9]{16}|hf_[A-Za-z0-9_]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b",
+        "[REDACTED]",
+        reason,
+    )
+    return reason[:300]
+
+
 def _record(task: Path, rc: int, output: str) -> None:
+    reason = _failure_reason(task / output) if rc and output != "-" else ""
+    result = f"command rc={rc}\n" + (f"이유: {reason}\n" if reason else "")
     for path, content in (
         (task / "exit_code", str(rc) + "\n"),
         (
@@ -121,7 +179,7 @@ def _record(task: Path, rc: int, output: str) -> None:
             datetime.now().strftime("%F %T")
             + f" END step=command rc={rc} out={output}\n",
         ),
-        (task / ("DONE" if rc == 0 else "FAILED"), f"command rc={rc}\n"),
+        (task / ("DONE" if rc == 0 else "FAILED"), result),
     ):
         try:
             with path.open("a" if path.name == "STATUS" else "w") as f:

@@ -3,6 +3,7 @@
 
 from datetime import datetime
 from datetime import UTC
+import fcntl
 import hashlib
 import json
 import os
@@ -217,7 +218,7 @@ def main(payload, codex=False, agy=False):
         if warnings:
             output["additionalContext"] = "\n".join(warnings)
         print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
-    elif event_name == "PostToolUse":
+    elif event_name in ("PostToolUse", "PostToolUseFailure"):
         state = state_path(payload)
         if codex and not state.exists():
             try:
@@ -232,21 +233,29 @@ def main(payload, codex=False, agy=False):
                     state = task / ".th_exec_event.json"
             except (ValueError, IndexError):
                 return
-        if not state.exists():
+        try:
+            state_file = state.open()
+        except FileNotFoundError:
             if agy:
                 print("{}")
             return
-        event = ExecEvent(**json.loads(state.read_text()))
-        task = Path(event.task)
-        try:
-            event.exit_code = int((task / "exit_code").read_text().strip())
-        except (OSError, ValueError):
-            event.exit_code = None
-        event.ended_at = datetime.now(UTC).isoformat()
-        event.message = str(payload.get("tool_response", ""))[:4096]
-        event.output_paths = [str(task / "logs/job.log")]
-        run_post(event)
-        state.unlink()
+        with state_file:
+            fcntl.flock(state_file, fcntl.LOCK_EX)
+            if not state.exists():
+                if agy:
+                    print("{}")
+                return
+            event = ExecEvent(**json.load(state_file))
+            task = Path(event.task)
+            try:
+                event.exit_code = int((task / "exit_code").read_text().strip())
+            except (OSError, ValueError):
+                event.exit_code = None
+            event.ended_at = datetime.now(UTC).isoformat()
+            event.message = str(payload.get("tool_response", payload.get("error", "")))[:4096]
+            event.output_paths = [str(task / "logs/job.log")]
+            run_post(event)
+            state.unlink()
         if agy:
             print("{}")
 

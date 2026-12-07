@@ -159,6 +159,24 @@ def test_full_deployment_installs_hooks_and_reports_drift(
     assert str(home / ".local/bin/th-sync.sh") in dp.status(home)["drift"]
     dp.apply(repository, home)
     assert dp.status(home)["state"] == "current"
+    settings = home / ".claude/settings.json"
+    data = json.loads(settings.read_text())
+    failure_hooks = data["hooks"]["PostToolUseFailure"]
+    assert (
+        sum(
+            "th-exec-pipeline.py" in hook["command"]
+            for entry in failure_hooks
+            if entry.get("matcher") == "^Bash$"
+            for hook in entry["hooks"]
+        )
+        == 1
+    )
+    del data["hooks"]["PostToolUseFailure"]
+    settings.write_text(json.dumps(data))
+    assert str(settings) in dp.status(home)["drift"]
+    dp.apply(repository, home)
+    assert dp.status(home)["state"] == "current"
+    assert "PostToolUseFailure" in json.loads(settings.read_text())["hooks"]
 
 
 def test_worktree_with_local_commits_already_contains_candidate(
