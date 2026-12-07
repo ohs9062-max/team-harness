@@ -19,6 +19,13 @@ from team_harness.answer_check import check
         ("결과: 2\nscripts/th-adopt.sh", False),
         ("일반 대화\n효과 없음", False),
         ("결과: 1\n효과 없음", False),
+        ('결과: 0\n"효과 없음" 및 “원인 아님”', False),
+        ("결과: 0\n`효과 없음`\n> 원인 아님", False),
+        ("결과: 0\n```text\n효과 없음\n```", False),
+        ("결과: 0\n~~~\nno effect\n~~~", False),
+        ("결과: 0\n'효과 없음'", True),
+        ('결과: 0\n"설명" 효과 없음', True),
+        ('결과: 2\n"VERDICT"', False),
     ],
 )
 def test_check(answer: str, blocked: bool) -> None:
@@ -75,3 +82,54 @@ def test_stop_adapters(tmp_path: Path) -> None:
     assert run(agy, "--agy")["decision"] == "continue"
     assert run(agy, "--agy")["decision"] == "allow"
     assert run({**agy, "continuationActive": True}, "--agy")["decision"] == "allow"
+
+
+@pytest.mark.parametrize("args", [(), ("--codex",), ("--agy",)])
+def test_current_answer_and_transcript_boundary(
+    tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    hook = Path(__file__).resolve().parents[2] / "scripts/hooks/th-answer-check.py"
+    transcript = tmp_path / "transcript.jsonl"
+    env = dict(
+        os.environ, HOME=str(tmp_path), TH_HARNESS_SRC=str(hook.parents[2] / "src")
+    )
+    for key in ("TH_ROLE", "TH_JOB_TASK", "TH_WORKER_OUTPUT_DIR", "TH_EXEC_ID"):
+        env.pop(key, None)
+    count = 0
+
+    def run(entries: list[dict], **payload: str) -> dict | None:
+        nonlocal count
+        count += 1
+        transcript.write_text("\n".join(json.dumps(entry) for entry in entries))
+        result = subprocess.run(
+            [sys.executable, str(hook), *args],
+            input=json.dumps(
+                {
+                    "session_id": "s",
+                    "conversationId": "s",
+                    "transcript_path": str(transcript),
+                    "transcriptPath": str(transcript),
+                    **payload,
+                }
+            ),
+            text=True,
+            capture_output=True,
+            check=True,
+            env={**env, "TH_WATCH_DIR": str(tmp_path / f"watch{count}")},
+        )
+        return json.loads(result.stdout) if result.stdout else None
+
+    old = {"type": "assistant", "message": {"content": "결과: 0\n효과 없음"}}
+    for user in (
+        {"type": "user", "message": {"content": "질문"}},
+        {"payload": {"role": "user", "content": "질문"}},
+    ):
+        for answer in ("결과: 1", ""):
+            result = run([old, user], last_assistant_message=answer)
+            assert result is None or result["decision"] == "allow"
+        result = run([old, user])
+        assert result is None or result["decision"] == "allow"
+        result = run(
+            [old, user, {"payload": {"role": "assistant", "content": "결과: 2\n실패"}}]
+        )
+        assert result and result["decision"] in ("block", "continue")

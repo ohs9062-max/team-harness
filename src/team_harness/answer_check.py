@@ -9,6 +9,12 @@ _NEGATIVE = re.compile(
     re.I,
 )
 _EVIDENCE = re.compile(r"th-adopt|\.th_adopt|\bVERDICT\b|검증\s*(?:PASS|FAIL)", re.I)
+_EXCLUDED = re.compile(
+    r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[^\n]*(?:\n|$)"
+    r"|^[ \t]*>[^\n]*"
+    r"|(`+)[^\n]*?\2"
+    r'|"[^"\n]*"|“[^”\n]*”'
+)
 
 
 def _comparison_table(text: str) -> bool:
@@ -29,7 +35,11 @@ def _comparison_table(text: str) -> bool:
 def check(text: str) -> str | None:
     """Return a reason to block, or None for an acceptable answer."""
     code = result_code(text)
-    if code == 0 and _NEGATIVE.search(text) and not _comparison_table(text):
+    if (
+        code == 0
+        and _NEGATIVE.search(_EXCLUDED.sub(" ", text))
+        and not _comparison_table(text)
+    ):
         return "부정 결론에 같은 입력의 수정 전후 비교표가 없습니다. 비교표를 붙이거나 결과 1(판정 보류)로 바꾸세요 (AGENTS.md 3장)"
     if code == 2 and not _EVIDENCE.search(text):
         return "결과 2는 자동 검증 대상입니다. scripts/th-adopt.sh로 독립 검증을 시작하거나 기존 검증 경로를 답에 적으세요 (AGENTS.md 3장)"

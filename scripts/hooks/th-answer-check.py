@@ -15,6 +15,8 @@ def transcript_text(path):
         try:
             entry = json.loads(line)
             message = entry.get("message", entry.get("payload", {}))
+            if entry.get("type") == "user" or message.get("role") == "user":
+                last = ""
             if entry.get("type") == "assistant" or message.get("role") == "assistant":
                 content = message.get("content", "")
                 if isinstance(content, str):
@@ -52,7 +54,7 @@ def main():
     agy = "--agy" in sys.argv
     if payload.get("stop_hook_active") or payload.get("continuationActive"):
         return
-    text = payload.get("last_assistant_message") if "--codex" in sys.argv else None
+    text = payload.get("last_assistant_message")
     if not isinstance(text, str):
         text = transcript_text(payload.get("transcriptPath") if agy else payload["transcript_path"])
     reason = check(text)
