@@ -39,7 +39,7 @@ team-harness는 **사용자의 모든 AI 에이전트 작업에 붙는 전역 �
 - 판정 로직의 입력을 th 작업 폴더(STATUS·DONE·REPORT)에만 묶지 않는다. 입력은 "실행 사건"(누가·어디서·명령·출력·종료 코드·결과 파일)이고 th 작업 폴더는 그 사건을 만드는 한 가지 방법이다.
 - 설계·지시서의 **적용 경로 표** 열 규격: th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | git hook. 각 칸은 붙는 지점(파일:줄) 또는 '없음 + 이유'를 적는다. 단어("th 밖")만 적는 것은 표가 아니다.
 - 완료 판정의 **`## th 밖 재현`**에는 th-launch 없이 직접 실행한 명령과 출력을 적는다. 없으면 미완료(결과 1)다.
-- 제1원칙의 전역 적용 수단(hook·shim·전역 지시 블록)은 `th-sync`로 배포하며, **배포는 사용자 승인 사항**이다.
+- 제1원칙의 전역 적용 수단(hook·shim·전역 지시 블록)은 `th-sync`로 배포한다. **main 반영 승인에는 전역 배포가 포함된다**: 메인 체크아웃이 push된 새 main이 되면 maintenance의 `auto_sync`가 자동 배포한다. main 반영 승인을 요청할 때 이 사실을 함께 알린다.
 
 ## 3. 결과 코드와 검증 원칙
 
@@ -69,7 +69,7 @@ team-harness는 **사용자의 모든 AI 에이전트 작업에 붙는 전역 �
 | 원인·이력 조회 | `scripts/th-why.sh <폴더|PID>`, `scripts/th-db.sh sql "SELECT …"` (tasks, attempts, failures, events, adoptions, coord_log) |
 | 독립 검증 | `scripts/th-adopt.sh <폴더> "<주장>"` → `.th_adopt/<검증자>/VERDICT.md`, `CROSSCHECK.md` |
 | 작업 정지 | 사용자 승인 후. 정지된 작업은 자동 재시도하지 않는다 |
-| 배포 | `scripts/th-sync.sh` (사용자 승인), 상태는 `th-sync.sh --status` |
+| 배포 | main 반영 뒤 자동(`auto_sync`), 안 되면 `scripts/th-sync.sh --apply`. 완료 확인은 `th-sync.sh --status`의 revision·deployed_at |
 
 - 작업 산출물·지시서는 저장소 `_outputs/<주제>_<날짜>/`에 둔다. 결과 파일: `STATUS`(시각·단계), `WORKLOG.md`, `REPORT.md`, `DONE`/`FAILED`.
 - 지시서 필수 항목: 목표, 기준 문서(이 파일·추적표·관련 설계 경로), 쓰기 범위(`allow_paths`), 적용 경로 표, `## 증상 재현`, `## th 밖 재현`, 관문, 결과 코드, `## 검수` 블록.
@@ -86,7 +86,7 @@ team-harness는 **사용자의 모든 AI 에이전트 작업에 붙는 전역 �
 
 ## 7. 사용자 승인이 필요한 것 (항상)
 
-- main merge·push(사용자가 승인한 범위 안에서만), `th-sync` 전역 배포, 프로세스 kill, 파일·결과 삭제/이동.
+- main merge·push(사용자가 승인한 범위 안에서만, 전역 배포 포함), main에 반영되지 않은 코드의 전역 배포, 프로세스 kill, 파일·결과 삭제/이동.
 - 우회 환경변수 사용 금지: `TH_CROSSCHECK_SKIP`, `TH_CANARY_SKIP`, `TH_PATHS_SKIP`.
 - 사용자의 이메일 등 개인정보를 외부 요청에 넣지 않는다.
 

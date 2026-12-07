@@ -121,6 +121,7 @@
 | K67 | ths가 만료된 쿼터 잠금을 문구의 시각만 읽어 잠김으로 표시 | 격리 watch 디렉터리에서 만료 codex·유효 agy 전후 재현 | 공통 lock_expiry로 만료 제외 및 유효 잠금의 실제 해제 시각 표시; 읽기 전용 유지 |
 | K64 | 코디네이터 최종 답은 REPORT 검수 경로 밖이라 근거 없는 부정 결론이 통과함 | Stop payload 전후 재현 | Claude·Codex·agy Stop 검사; 표현·표지의 제한된 패턴과 transcript 파싱은 한계 |
 | K65 | Stop 검사에서 이전 답과 인용된 부정 문구를 잘못 차단함 | 격리 Stop payload 전후 재현 | 현재 답 우선 및 마지막 user 뒤 transcript 검사; 부정 표현에서 코드·인용 제외 |
+| K70 | 문서는 배포를 별도 승인으로 적었으나 auto_sync가 main 반영 뒤 자동 배포함 | `src/team_harness/deployment.py` auto_sync, 2026-12-07 10:11:45 배포 기록 | 해결 — 자동 배포 유지, main 반영 승인에 배포 포함으로 문서 개정 |
 | K57 | 검증 중 worktree 하위 STATUS 등 harness 기록이 증거 변경으로 판정됨 | 격리 worktree에서 src/STATUS 추가 전후 스냅샷 비교 | worktree 하위 bookkeeping 제외; 추적 소스 변경은 감지 |
 
 ## 4. 오늘의 진행 원칙 (R13)
