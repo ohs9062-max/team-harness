@@ -122,6 +122,7 @@
 | K64 | 코디네이터 최종 답은 REPORT 검수 경로 밖이라 근거 없는 부정 결론이 통과함 | Stop payload 전후 재현 | Claude·Codex·agy Stop 검사; 표현·표지의 제한된 패턴과 transcript 파싱은 한계 |
 | K65 | Stop 검사에서 이전 답과 인용된 부정 문구를 잘못 차단함 | 격리 Stop payload 전후 재현 | 현재 답 우선 및 마지막 user 뒤 transcript 검사; 부정 표현에서 코드·인용 제외 |
 | K70 | 문서는 배포를 별도 승인으로 적었으나 auto_sync가 main 반영 뒤 자동 배포함 | `src/team_harness/deployment.py` auto_sync, 2026-12-07 10:11:45 배포 기록 | 해결 — 자동 배포 유지, main 반영 승인에 배포 포함으로 문서 개정 |
+| K71 | 설명이 붙은 답 첫 줄 결과 코드가 Stop 검사를 우회함 | 격리 Claude·Codex Stop payload 전후 재현 | 답 전용 첫 비어 있지 않은 줄 판독; REPORT 형식 판정은 유지 |
 | K57 | 검증 중 worktree 하위 STATUS 등 harness 기록이 증거 변경으로 판정됨 | 격리 worktree에서 src/STATUS 추가 전후 스냅샷 비교 | worktree 하위 bookkeeping 제외; 추적 소스 변경은 감지 |
 
 ## 4. 오늘의 진행 원칙 (R13)

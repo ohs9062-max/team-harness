@@ -2,8 +2,10 @@
 
 import re
 
-from team_harness.result_guard import result_code
-
+_RESULT = re.compile(
+    r"^(?:#{1,6}\s+)?(?:\*\*)?결과:\s*(?:\*\*)?\s*([012])(?:\*\*)?"
+    r"(?=$|\s|[,(—–-]|\.(?!\d))"
+)
 _NEGATIVE = re.compile(
     r"효과\s*(?:가\s*)?없|원인\s*(?:이\s*)?아님|효과가\s*없|no\s+effect|not\s+(?:the\s+)?cause",
     re.I,
@@ -34,7 +36,9 @@ def _comparison_table(text: str) -> bool:
 
 def check(text: str) -> str | None:
     """Return a reason to block, or None for an acceptable answer."""
-    code = result_code(text)
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    match = _RESULT.match(first)
+    code = int(match.group(1)) if match else 1
     if (
         code == 0
         and _NEGATIVE.search(_EXCLUDED.sub(" ", text))

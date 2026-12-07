@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from team_harness.answer_check import check
+from team_harness.result_guard import result_code
 
 
 @pytest.mark.parametrize(
@@ -133,3 +134,43 @@ def test_current_answer_and_transcript_boundary(
             [old, user, {"payload": {"role": "assistant", "content": "결과: 2\n실패"}}]
         )
         assert result and result["decision"] in ("block", "continue")
+
+
+@pytest.mark.parametrize("code", [0, 1, 2])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "결과: {code}",
+        "결과: {code} (설명)",
+        "결과: {code} — 설명",
+        "결과: {code}, 설명",
+        "결과: {code}.",
+        "결과:{code}",
+        "**결과: {code}**",
+        "**결과:** {code}",
+        "## 결과: {code}",
+    ],
+)
+def test_answer_result_forms(code: int, line: str) -> None:
+    answer = "\n  \n" + line.format(code=code) + "\n효과 없음"
+    assert bool(check(answer)) is (code != 1)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "결과: 2건 처리",
+        "결과: 0.5 향상",
+        "결과: 0/1/2",
+        "결과: 0~2",
+        "결과: 10",
+        "일반 대화\n결과: 0",
+        "일반 대화",
+    ],
+)
+def test_non_result_forms(line: str) -> None:
+    assert check(line + "\n효과 없음") is None
+
+
+def test_report_result_format_remains_strict() -> None:
+    assert result_code("결과: 0 (설명)") == 1
