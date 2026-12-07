@@ -274,6 +274,20 @@ def adopt_brief(folder: Path, data: dict, name: str) -> str:
         f"- {own / 'source' / item['copy'] if item['copy'] else item['path']}"
         for item in data["source"]
     )
+    omitted = [
+        f"- {item['copy']}/{path}: {value.removeprefix('symlink:')}"
+        for item in data["source"]
+        if item["copy"]
+        for path, value in item["hashes"].items()
+        if value.startswith("symlink:")
+    ]
+    omitted_text = "\n".join(omitted[:20])
+    if len(omitted) > 20:
+        omitted_text += f"\n- 그 외 {len(omitted) - 20}개"
+    if omitted_text:
+        omitted_text = (
+            f"\n## 사본에서 제외된 심볼릭 링크 (경로: 대상)\n{omitted_text}\n"
+        )
     return f"""---
 kind: research
 task_key: {adopt_worker_key(Path(data["task"]), name)}
@@ -301,6 +315,7 @@ allow_paths:
 
 ## 원본 위치
 {sources}
+{omitted_text}
 
 결론·원문·REPORT에 재현 또는 테스트 명령이 있으면 직접 실행한다. 실행 방법·격리 방식은 대상 저장소의 AGENTS.md/CLAUDE.md 규칙을 따른다(예: team-harness는 `bash scripts/th-test.sh`, 맨 `uv run pytest` 금지). 실제 사용자 상태(HOME·inbox·DB)를 바꾸는 명령은 격리 환경에서만 실행한다. VERDICT.md에 `$ 명령` 줄과 통과 수·rc 등 출력 핵심만 인용하고, 실행하지 못하면 이유를 적고 PASS 대신 INSUFFICIENT_EVIDENCE로 판정한다.
 
@@ -483,17 +498,12 @@ def adopt(args: argparse.Namespace) -> int:
         }
         for i, p in enumerate(sources)
     ]
-    if any(
-        item["copy"]
-        and any(value.startswith("symlink:") for value in item["hashes"].values())
-        for item in source_data
-    ):
-        raise ValueError("제한된 원본에 심볼릭 링크가 있습니다")
     copy_bytes = sum(
         (p if rel == "." else p / rel).stat().st_size
         for p, item in zip(sources, source_data, strict=True)
         if item["copy"]
-        for rel in item["hashes"]
+        for rel, value in item["hashes"].items()
+        if not value.startswith("symlink:")
     ) * len(names)
     limit = float(os.environ.get("TH_CROSSCHECK_MAX_MB", "50")) * 1024 * 1024
     if copy_bytes > limit:
@@ -531,7 +541,9 @@ def adopt(args: argparse.Namespace) -> int:
             target = own / "source" / item["copy"]
             if source.is_dir():
                 target.mkdir(parents=True)
-            for rel in item["hashes"]:
+            for rel, value in item["hashes"].items():
+                if value.startswith("symlink:"):
+                    continue
                 copy_input(
                     source if rel == "." else source / rel,
                     target if rel == "." else target / rel,
@@ -849,10 +861,13 @@ def evaluate(folder: Path, data: dict) -> tuple[dict[str, tuple[str, str]], bool
                     copy_path = own / kind / item["copy"]
                     if adopted:
                         try:
-                            copy_changed = (
-                                adopt_snapshot(copy_path, Path(data["task"]))
-                                != item["hashes"]
-                            )
+                            copy_changed = adopt_snapshot(
+                                copy_path, Path(data["task"])
+                            ) != {
+                                rel: value
+                                for rel, value in item["hashes"].items()
+                                if not value.startswith("symlink:")
+                            }
                         except (OSError, ValueError):
                             copy_changed = True
                     else:

@@ -820,3 +820,52 @@ def test_adopt_history_ignores_verdict_without_done(tmp_path: Path) -> None:
     (own / "VERDICT.md").write_text("반례: 확인\nVERDICT: FAIL\n")
     (own / "worker.pid").write_text("-1")
     assert cc.adopt_history(tmp_path) == []
+
+
+def test_adopt_omits_symlinks_from_copied_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.md").write_text("task")
+    source = tmp_path / ".claude" / "source"
+    source.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret").write_text("secret")
+    (source / "file").write_text("data")
+    for name, target in [
+        ("dir", outside),
+        ("file_link", outside / "secret"),
+        ("broken", tmp_path / "missing"),
+        ("restricted", source.parent),
+    ]:
+        (source / name).symlink_to(target)
+    monkeypatch.setenv("TH_NO_DAEMON", "1")
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
+    monkeypatch.setattr(
+        cc.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 0, "", ""),
+    )
+    args = argparse.Namespace(
+        folder=str(task), claim="claim", source=[str(source)], two=False
+    )
+    assert cc.adopt(args) == 0
+    folder = task / ".th_adopt"
+    data = cc.load(folder)
+    item = data["source"][0]
+    copied = folder / "terra" / "source" / item["copy"]
+    assert sorted(p.name for p in copied.iterdir()) == ["file"]
+    assert not any(p.is_symlink() for p in copied.rglob("*"))
+    brief = (folder / "terra" / "task.md").read_text()
+    for name in ("dir", "file_link", "broken", "restricted"):
+        assert f"{item['copy']}/{name}:" in brief
+    (folder / "terra" / "DONE").write_text("done")
+    (folder / "terra" / "VERDICT.md").write_text("반례: 없음\nVERDICT: PASS\n")
+    results, _ = cc.evaluate(folder, data)
+    assert results["terra"][0] == "PASS"
+    (source / "broken").unlink()
+    (source / "broken").symlink_to("changed")
+    results, _ = cc.evaluate(folder, data)
+    assert "원본 변경" in results["terra"][1]

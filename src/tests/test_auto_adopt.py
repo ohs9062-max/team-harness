@@ -312,3 +312,37 @@ def test_registered_watchd_completion_preflight(
         assert inbox.read_text().count("자동 독립 검증 시작 —") == 1
     finally:
         os.close(fd)
+
+
+def test_auto_adopt_copies_source_without_symlinks(completed: Path) -> None:
+    from team_harness import crosscheck
+
+    source = completed.parent / ".claude" / "restricted_source"
+    source.mkdir()
+    outside = completed.parent / "outside"
+    outside.mkdir()
+    (outside / "secret").write_text("secret")
+    (source / "file").write_text("source")
+    (source / "folder_link").symlink_to(outside, target_is_directory=True)
+    (source / "file_link").symlink_to(outside / "secret")
+    (source / "broken").symlink_to("missing")
+    (source / "restricted").symlink_to(
+        completed.parent / ".claude", target_is_directory=True
+    )
+    (completed / ".th_worktree").write_text(str(source))
+    post(completed)
+    folder = completed / ".th_adopt"
+    data = crosscheck.load(folder)
+    item = data["source"][0]
+    copied = folder / "terra" / "source" / item["copy"]
+    assert sorted(p.name for p in copied.iterdir()) == ["file"]
+    brief = (folder / "terra" / "task.md").read_text()
+    for name in ("folder_link", "file_link", "broken", "restricted"):
+        assert name in brief
+        assert item["hashes"][name].startswith("symlink:")
+    assert not crosscheck.adopt_changed(source, data)
+    (source / "broken").unlink()
+    (source / "broken").symlink_to("other")
+    assert crosscheck.adopt_changed(source, data)
+    results, _ = crosscheck.evaluate(folder, data)
+    assert "원본 변경" in results["terra"][1]
