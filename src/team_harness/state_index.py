@@ -217,6 +217,29 @@ def prune(db: sqlite3.Connection, now: datetime) -> bool:
     return True
 
 
+def copied_database(db: sqlite3.Connection, wd: Path) -> bool:
+    """Identify a foreign index, including unbound legacy copies."""
+    tables = {
+        row[0]
+        for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    if "meta" in tables:
+        row = db.execute(
+            "SELECT value FROM meta WHERE key='watch_dir_realpath'"
+        ).fetchone()
+        if row:
+            return row[0] != str(wd.resolve())
+    if wd.resolve() == (Path.home() / ".team-harness/watch").resolve() or _paths(wd):
+        return False
+    return (
+        "processes" in tables
+        and db.execute(
+            "SELECT 1 FROM processes WHERE ended_at IS NOT NULL LIMIT 1"
+        ).fetchone()
+        is not None
+    )
+
+
 def update(
     observations: list[dict] | None = None,
     *,
@@ -229,6 +252,11 @@ def update(
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA busy_timeout=10000")
         db.executescript(SCHEMA)
+        if not copied_database(db, wd):
+            db.execute(
+                "INSERT OR IGNORE INTO meta VALUES ('watch_dir_realpath',?)",
+                (str(wd.resolve()),),
+            )
         if "route_key" not in {
             row[1] for row in db.execute("PRAGMA table_info(processes)")
         }:

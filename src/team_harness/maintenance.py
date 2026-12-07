@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import time
@@ -87,6 +88,31 @@ def run_once() -> None:
     from team_harness.deployment import auto_sync
     from team_harness.loss_report import daily
     from team_harness.workspace_archive import archive_daily
+
+    wd = watch_dir()
+    database = wd / "th.db"
+    if database.exists():
+        from team_harness.state_index import copied_database
+
+        try:
+            with sqlite3.connect(
+                f"{database.resolve().as_uri()}?mode=ro", uri=True
+            ) as db:
+                copied = copied_database(db, wd)
+        except sqlite3.Error as exc:
+            copied = wd.resolve() != (Path.home() / ".team-harness/watch").resolve()
+            reason = f"cannot inspect state database: {exc}"
+        else:
+            reason = "copied state database"
+        if copied:
+            wd.mkdir(parents=True, exist_ok=True)
+            with (wd / "maintenance.log").open("a+", encoding="utf-8") as log:
+                fcntl.flock(log, fcntl.LOCK_EX)
+                log.seek(0)
+                message = f"maintenance skipped: {reason}"
+                if message not in log.read().splitlines():
+                    log.write(message + "\n")
+            return
 
     now = datetime.now().astimezone()
     if os.environ.get("TH_STATE_DB") != "0":
