@@ -320,6 +320,7 @@ allow_paths:
 결론·원문·REPORT에 재현 또는 테스트 명령이 있으면 직접 실행한다. 실행 방법·격리 방식은 대상 저장소의 AGENTS.md/CLAUDE.md 규칙을 따른다(예: team-harness는 `bash scripts/th-test.sh`, 맨 `uv run pytest` 금지). 실제 사용자 상태(HOME·inbox·DB)를 바꾸는 명령은 격리 환경에서만 실행한다. VERDICT.md에 `$ 명령` 줄과 통과 수·rc 등 출력 핵심만 인용하고, 실행하지 못하면 이유를 적고 PASS 대신 INSUFFICIENT_EVIDENCE로 판정한다.
 
 ## 기대 산출물
+- VERDICT.md는 한국어로 쓴다. 끝의 두 줄은 한글 `반례: …`와 `VERDICT: …`이며 번역하지 않는다.
 - VERDICT.md는 40줄 이내이며 마지막 두 줄을 다음 형식으로 쓴다. 마지막 줄은 PASS, FAIL, INSUFFICIENT_EVIDENCE 중 하나만 선택한다.
 반례: <한 줄 또는 없음>
 VERDICT: PASS|FAIL|INSUFFICIENT_EVIDENCE

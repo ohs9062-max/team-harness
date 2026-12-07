@@ -229,11 +229,13 @@ def notification_summary(
         ).fetchone()
         if verdict:
             parts = [
-                f"판정: {verdict[0]}"
+                f"판정: {'무효(판정문 형식)' if verdict[0] == 'INVALID' else verdict[0]}"
                 if verdict[0] and str(verdict[0]) not in notice
                 else "",
                 f"반례: {verdict[1]}"
-                if verdict[1] and str(verdict[1]) not in notice
+                if verdict[0] != "INVALID"
+                and verdict[1]
+                and str(verdict[1]) not in notice
                 else "",
             ]
             if any(parts):

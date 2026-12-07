@@ -14,6 +14,7 @@ import re
 import sqlite3
 import sys
 
+from team_harness import crosscheck
 from team_harness import loss_report
 from team_harness import proc_observer
 from team_harness import usage_ledger
@@ -155,6 +156,26 @@ def _modified(path: Path, start: datetime) -> bool:
         return path.stat().st_mtime >= start.timestamp()
     except OSError:
         return False
+
+
+def _verdict_at(path: Path) -> str:
+    return datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
+
+
+def _indexed_verdict(own: Path) -> tuple[str, str]:
+    return crosscheck.read_verdict(own, adopted=True) or ("INVALID", "판정문 형식 무효")
+
+
+def _correct_verdict(
+    db: sqlite3.Connection, folder: Path, name: str, path: Path
+) -> None:
+    judgment, counter = _indexed_verdict(path.parent)
+    db.execute(
+        """UPDATE adoptions SET verdict=?, counterexample=?
+        WHERE folder=? AND verifier=? AND at=?
+        AND (verdict IS NOT ? OR counterexample IS NOT ?)""",
+        (judgment, counter, str(folder), name, _verdict_at(path), judgment, counter),
+    )
 
 
 def _coord_log_kind(line: str) -> str:
@@ -478,35 +499,80 @@ def update(
                 data = json.loads(_read(manifest) or "{}")
                 for name in data.get("names", []):
                     verdict = folder / name / "VERDICT.md"
-                    if not _modified(verdict, start):
+                    own = verdict.parent
+                    adopted = data.get("mode") == "adopt"
+                    if not adopted:
+                        if not _modified(verdict, start):
+                            continue
+                        lines = _read(verdict).splitlines()
+                        last = next((x for x in reversed(lines) if x.strip()), "")
+                        match = re.fullmatch(
+                            r"VERDICT: (PASS|FAIL|INSUFFICIENT_EVIDENCE)", last
+                        )
+                        if match:
+                            counter = next(
+                                (
+                                    x.removeprefix("반례:").strip()
+                                    for x in lines
+                                    if x.startswith("반례:")
+                                ),
+                                "",
+                            )
+                            db.execute(
+                                "INSERT OR IGNORE INTO adoptions VALUES (?,?,?,?,?,?)",
+                                (
+                                    str(folder),
+                                    name,
+                                    data.get("claim"),
+                                    match.group(1),
+                                    counter,
+                                    datetime.fromtimestamp(
+                                        verdict.stat().st_mtime, UTC
+                                    ).isoformat(),
+                                ),
+                            )
                         continue
-                    lines = _read(verdict).splitlines()
-                    last = next((x for x in reversed(lines) if x.strip()), "")
-                    match = re.fullmatch(
-                        r"VERDICT: (PASS|FAIL|INSUFFICIENT_EVIDENCE)", last
+                    existing_verdict = db.execute(
+                        "SELECT 1 FROM adoptions WHERE folder=? AND verifier=? LIMIT 1",
+                        (str(folder), name),
+                    ).fetchone()
+                    if not verdict.is_file() or not (own / "DONE").is_file():
+                        continue
+                    if (
+                        not existing_verdict
+                        and not _modified(verdict, start)
+                        and not _modified(own / "DONE", start)
+                    ):
+                        continue
+                    current_at = _verdict_at(verdict)
+                    archives: dict[str, list[Path]] = {}
+                    for previous in folder.parent.glob(folder.name + ".prev-*"):
+                        if not re.fullmatch(
+                            re.escape(folder.name) + r"\.prev-\d+", previous.name
+                        ):
+                            continue
+                        archived_verdict = previous / name / "VERDICT.md"
+                        if archived_verdict.is_file():
+                            archives.setdefault(
+                                _verdict_at(archived_verdict), []
+                            ).append(archived_verdict)
+                    for at, paths in archives.items():
+                        if at != current_at and len(paths) == 1:
+                            _correct_verdict(db, folder, name, paths[0])
+                    judgment, counter = _indexed_verdict(own)
+                    if current_at not in archives:
+                        _correct_verdict(db, folder, name, verdict)
+                    db.execute(
+                        "INSERT OR IGNORE INTO adoptions VALUES (?,?,?,?,?,?)",
+                        (
+                            str(folder),
+                            name,
+                            data.get("claim"),
+                            judgment,
+                            counter,
+                            current_at,
+                        ),
                     )
-                    if match:
-                        counter = next(
-                            (
-                                x.removeprefix("반례:").strip()
-                                for x in lines
-                                if x.startswith("반례:")
-                            ),
-                            "",
-                        )
-                        db.execute(
-                            "INSERT OR IGNORE INTO adoptions VALUES (?,?,?,?,?,?)",
-                            (
-                                str(folder),
-                                name,
-                                data.get("claim"),
-                                match.group(1),
-                                counter,
-                                datetime.fromtimestamp(
-                                    verdict.stat().st_mtime, UTC
-                                ).isoformat(),
-                            ),
-                        )
             except (ValueError, TypeError, OSError) as exc:
                 _warn(manifest, exc)
         db.commit()

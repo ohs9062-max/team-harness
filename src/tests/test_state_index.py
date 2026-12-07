@@ -170,11 +170,12 @@ def test_failures_and_adoption(env: Path, tmp_path: Path):
     folder = tmp_path / "crosscheck"
     folder.mkdir()
     (folder / "crosscheck.json").write_text(
-        json.dumps({"names": ["terra"], "claim": "claim"})
+        json.dumps({"mode": "adopt", "names": ["terra"], "claim": "claim"})
     )
     verifier = folder / "terra"
     verifier.mkdir()
     (verifier / "VERDICT.md").write_text("반례: 없음\nVERDICT: PASS\n")
+    (verifier / "DONE").touch()
     (env / "tasks.txt").write_text(str(task) + "\n" + str(verifier) + "\n")
     (verifier / "task.md").write_text("kind: code\n")
     state_index.update()
@@ -313,3 +314,207 @@ def test_cause_verdict_index_and_why(env: Path, tmp_path: Path):
     (task / "REPORT.md").write_text("지시 원인: 지지\n")
     state_index.update([])
     assert rows(env, "SELECT verdict FROM cause_verdicts") == [("지지",)]
+
+
+@pytest.mark.parametrize(
+    ("mode", "text", "done", "expected"),
+    [
+        ("adopt", "反例なし\nVERDICT: PASS\n", True, ("INVALID", "판정문 형식 무효")),
+        ("adopt", "VERDICT: PASS\n", True, ("INVALID", "판정문 형식 무효")),
+        (
+            "adopt",
+            "내용\n" * 39 + "반례: 없음\nVERDICT: PASS\n",
+            True,
+            ("INVALID", "판정문 형식 무효"),
+        ),
+        *[
+            ("adopt", f"반례: 없음\nVERDICT: {v}\n", True, (v, "없음"))
+            for v in ("PASS", "FAIL", "INSUFFICIENT_EVIDENCE")
+        ],
+        ("crosscheck", "VERDICT: PASS\n", True, ("PASS", "")),
+        ("crosscheck", "반례: 결함\nVERDICT: FAIL\n", False, ("FAIL", "결함")),
+        ("crosscheck", "invalid\n", True, None),
+        ("adopt", "반례: 없음\nVERDICT: PASS\n", False, None),
+    ],
+)
+def test_adoption_verdict_index_format(
+    env: Path,
+    tmp_path: Path,
+    mode: str,
+    text: str,
+    done: bool,
+    expected: tuple[str, str] | None,
+):
+    folder = tmp_path / "task" / ".th_adopt"
+    own = folder / "verifier"
+    own.mkdir(parents=True)
+    (folder / "crosscheck.json").write_text(
+        json.dumps({"mode": mode, "names": ["verifier"], "claim": "claim"})
+    )
+    (env / "tasks.txt").write_text(str(folder))
+    state_index.update([])
+    (folder / "task.md").write_text("kind: code\n")
+    (own / "VERDICT.md").write_text(text)
+    if done:
+        (own / "DONE").touch()
+    state_index.update([])
+    result = rows(env, "SELECT verdict,counterexample FROM adoptions")
+    assert result == ([] if expected is None else [expected])
+
+
+def test_adoption_reindex_corrects_only_matching_folder(env: Path, tmp_path: Path):
+    folder = tmp_path / "task" / ".th_adopt"
+    own = folder / "verifier"
+    own.mkdir(parents=True)
+    (folder / "crosscheck.json").write_text(
+        json.dumps({"mode": "adopt", "names": ["verifier"]})
+    )
+    (env / "tasks.txt").write_text(str(folder))
+    state_index.update([])
+    (folder / "task.md").write_text("kind: code\n")
+    (own / "VERDICT.md").write_text("反例なし\nVERDICT: PASS\n")
+    (own / "DONE").touch()
+    archive = str(folder) + ".prev-1"
+    with sqlite3.connect(env / "th.db") as db:
+        db.executemany(
+            "INSERT INTO adoptions VALUES (?,?,?,?,?,?)",
+            [
+                (
+                    str(folder),
+                    "verifier",
+                    "claim",
+                    "PASS",
+                    "",
+                    state_index._verdict_at(own / "VERDICT.md"),
+                ),
+                (archive, "verifier", "claim", "PASS", "", "old"),
+            ],
+        )
+    state_index.update([])
+    with sqlite3.connect(env / "th.db") as db:
+        assert db.execute(
+            "SELECT DISTINCT verdict FROM adoptions WHERE folder=?", (str(folder),)
+        ).fetchall() == [("INVALID",)]
+        assert db.execute(
+            "SELECT verdict FROM adoptions WHERE folder=?", (archive,)
+        ).fetchone() == ("PASS",)
+        from team_harness.state_recall import notification_summary
+
+        assert "판정: 무효(판정문 형식)" in " ".join(
+            notification_summary(db, str(folder.parent), "보류", True)
+        )
+
+
+@pytest.mark.parametrize(
+    "first", ["반례: 결함\nVERDICT: FAIL\n", "反例なし\nVERDICT: PASS\n"]
+)
+def test_reindex_preserves_and_repairs_rounds(env: Path, tmp_path: Path, first: str):
+    state_index.update([])
+    folder = tmp_path / "task" / ".th_adopt"
+    own = folder / "verifier"
+    own.mkdir(parents=True)
+    (folder / "crosscheck.json").write_text(
+        json.dumps({"mode": "adopt", "names": ["verifier"]})
+    )
+    (folder / "task.md").touch()
+    verdict = own / "VERDICT.md"
+    verdict.write_text(first)
+    (own / "DONE").touch()
+    (env / "tasks.txt").write_text(str(folder))
+    state_index.update([])
+    with sqlite3.connect(env / "th.db") as db:
+        db.execute("UPDATE adoptions SET verdict='PASS', counterexample='없음'")
+    folder.rename(folder.parent / ".th_adopt.prev-1")
+    own.mkdir(parents=True)
+    (folder / "crosscheck.json").write_text(
+        json.dumps({"mode": "adopt", "names": ["verifier"]})
+    )
+    (folder / "task.md").touch()
+    verdict.write_text("반례: 없음\nVERDICT: PASS\n")
+    (own / "DONE").touch()
+    os.utime(verdict, (verdict.stat().st_mtime + 2, verdict.stat().st_mtime + 2))
+    expected = [
+        ("INVALID", "판정문 형식 무효") if first.startswith("反") else ("FAIL", "결함"),
+        ("PASS", "없음"),
+    ]
+    for _ in range(3):
+        state_index.update([])
+        assert (
+            rows(env, "SELECT verdict,counterexample FROM adoptions ORDER BY at")
+            == expected
+        )
+
+
+def test_same_time_adoption_preserves_first_round(env: Path, tmp_path: Path):
+    state_index.update([])
+    folder = tmp_path / "task" / ".th_adopt"
+    own = folder / "verifier"
+    own.mkdir(parents=True)
+    (folder / "crosscheck.json").write_text(
+        json.dumps({"mode": "adopt", "names": ["verifier"]})
+    )
+    (folder / "task.md").touch()
+    verdict = own / "VERDICT.md"
+    verdict.write_text("반례: 결함\nVERDICT: FAIL\n")
+    (own / "DONE").touch()
+    (env / "tasks.txt").write_text(str(folder))
+    state_index.update([])
+    stamp = verdict.stat().st_mtime_ns
+    folder.rename(folder.parent / ".th_adopt.prev-1")
+    own.mkdir(parents=True)
+    (folder / "crosscheck.json").write_text(
+        json.dumps({"mode": "adopt", "names": ["verifier"]})
+    )
+    (folder / "task.md").touch()
+    verdict.write_text("반례: 없음\nVERDICT: PASS\n")
+    os.utime(verdict, ns=(stamp, stamp))
+    (own / "DONE").touch()
+    state_index.update([])
+    assert rows(env, "SELECT verdict,counterexample FROM adoptions") == [
+        ("FAIL", "결함")
+    ]
+
+
+def test_crosscheck_invalid_utf8_is_indexed(env: Path, tmp_path: Path):
+    state_index.update([])
+    folder = tmp_path / "crosscheck"
+    own = folder / "verifier"
+    own.mkdir(parents=True)
+    (folder / "task.md").touch()
+    (folder / "crosscheck.json").write_text(
+        json.dumps({"mode": "crosscheck", "names": ["verifier"]})
+    )
+    (own / "VERDICT.md").write_bytes(b"\xff\nVERDICT: PASS\n")
+    (env / "tasks.txt").write_text(str(folder))
+    state_index.update([])
+    assert rows(env, "SELECT verdict,counterexample FROM adoptions") == [("PASS", "")]
+
+
+def test_crosscheck_counterexample_preserved(env: Path, tmp_path: Path):
+    state_index.update([])
+    folder = tmp_path / "crosscheck"
+    own = folder / "verifier"
+    own.mkdir(parents=True)
+    (folder / "crosscheck.json").write_text(
+        json.dumps({"mode": "crosscheck", "names": ["verifier"]})
+    )
+    (folder / "task.md").touch()
+    verdict = own / "VERDICT.md"
+    verdict.write_text("반례: 기존 반례\nVERDICT: PASS\n")
+    (own / "DONE").touch()
+    (env / "tasks.txt").write_text(str(folder))
+    state_index.update([])
+    assert rows(env, "SELECT counterexample FROM adoptions") == [("기존 반례",)]
+    stamp = verdict.stat().st_mtime
+    verdict.write_text("VERDICT: PASS\n")
+    os.utime(verdict, (stamp, stamp))
+    state_index.update([])
+    assert rows(env, "SELECT verdict,counterexample FROM adoptions") == [
+        ("PASS", "기존 반례")
+    ]
+    verdict.write_text("VERDICT: FAIL\n")
+    os.utime(verdict, (stamp, stamp))
+    state_index.update([])
+    assert rows(env, "SELECT verdict,counterexample FROM adoptions") == [
+        ("PASS", "기존 반례")
+    ]
