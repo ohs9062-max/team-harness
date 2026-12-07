@@ -161,3 +161,93 @@ def test_launch_recall_omits_missing_pytest_tasks(
             (str(missing),),
         )
     assert state_recall.launch_recall(str(tmp_path / "actual"), "adopt_terra") == ""
+
+
+def test_problem_events_readonly_and_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
+    monkeypatch.setattr(recall_hook.signal, "alarm", lambda seconds: 0)
+    base = "/repo/task"
+    with sqlite3.connect(tmp_path / "th.db") as db:
+        db.executescript(state_index.SCHEMA)
+        db.executemany(
+            "INSERT INTO tasks(task,state) VALUES (?, 'failed')",
+            [(base,), (base + "/.th_adopt/terra",), ("/other/task2",)],
+        )
+        db.execute(
+            "INSERT INTO adoptions(folder,verdict,counterexample,at) VALUES (?,?,?,?)",
+            (base + "/.th_adopt", "FAIL", "counter", "2026"),
+        )
+    lines = [
+        f"t | {base} | 실패 | x",
+        f"t | {base}/.th_adopt/terra | 채택 검증 | 채택 검증 보류 | x",
+        f"t | {base} | 중단 | x",
+        f"t | {base} | 완료 | 실패",
+        f"t | {base} | 채택 검증 | 채택 검증 PASS | 실패",
+        "t | /repo/task2 | 실패 | x",
+    ]
+    monkeypatch.setattr(sys, "argv", ["recall_hook", "events"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(lines) + "\n"))
+    recall_hook.main()
+    out = capsys.readouterr().out
+    assert out.count("작업: " + base + "\n") == 2
+    assert "채택 검증: FAIL · 반례: counter" in out
+    assert all(len(line) <= 300 for line in out.splitlines() if line not in lines)
+    assert all(line in out for line in lines)
+
+
+def test_problem_events_ambiguous_missing_corrupt_and_locked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
+    monkeypatch.setattr(recall_hook.signal, "alarm", lambda seconds: 0)
+    monkeypatch.setattr(sys, "argv", ["recall_hook", "events"])
+    line = "t | task | 실패 | detail\n"
+
+    def run() -> str:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(line))
+        recall_hook.main()
+        return capsys.readouterr().out
+
+    assert run() == line
+    path = tmp_path / "th.db"
+    path.write_bytes(b"bad db")
+    assert run() == line
+    path.unlink()
+    with sqlite3.connect(path) as db:
+        db.executescript(state_index.SCHEMA)
+        db.executemany(
+            "INSERT INTO tasks(task,state) VALUES (?, 'failed')",
+            [("/a/task",), ("/b/task",)],
+        )
+    assert run() == line
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        monkeypatch.setattr(sys, "stdin", io.StringIO("t | /a/task | 중단 | x\n"))
+        recall_hook.main()
+        assert "작업: /a/task" in capsys.readouterr().out
+        db.rollback()
+
+
+def test_problem_events_large_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    import time
+
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
+    monkeypatch.setattr(recall_hook.signal, "alarm", lambda seconds: 0)
+    monkeypatch.setattr(sys, "argv", ["recall_hook", "events"])
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO("t | /repo/task1499 | 검증 실패 | x\n")
+    )
+    with sqlite3.connect(tmp_path / "th.db") as db:
+        db.executescript(state_index.SCHEMA)
+        db.executemany(
+            "INSERT INTO tasks(task,state) VALUES (?, 'failed')",
+            [(f"/repo/task{i}",) for i in range(1500)],
+        )
+    start = time.monotonic()
+    recall_hook.main()
+    assert time.monotonic() - start < 1
+    assert "작업: /repo/task1499" in capsys.readouterr().out
