@@ -19,17 +19,30 @@ UNRESOLVED = """t.state IN ('failed','verify_failed') AND NOT EXISTS (
  AND lower(a.result) IN ('done','verified'))"""
 
 
-def _git(*args: str) -> str | None:
+def _git(*args: str, deadline: float | None = None) -> str | None:
     try:
         result = subprocess.run(
-            ["git", *args], capture_output=True, text=True, timeout=0.1, check=True
+            ["git", *args],
+            capture_output=True,
+            text=True,
+            timeout=max(0.001, min(0.1, deadline - time.monotonic()))
+            if deadline is not None
+            else 0.1,
+            check=True,
         )
         return result.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
 
 
-def unresolved_failure(db: sqlite3.Connection, task: str, owner: str, key: str) -> bool:
+def unresolved_failure(
+    db: sqlite3.Connection,
+    task: str,
+    owner: str,
+    key: str,
+    *,
+    deadline: float | None = None,
+) -> bool:
     """Check the indexed failure and bounded, read-only resolution evidence."""
     row = db.execute(
         f"SELECT f.at FROM failures f JOIN tasks t ON t.task=f.task WHERE f.task=? AND {UNRESOLVED} ORDER BY f.at DESC LIMIT 1",
@@ -44,18 +57,37 @@ def unresolved_failure(db: sqlite3.Connection, task: str, owner: str, key: str) 
         return False
     if not owner or not key:
         return True
-    base = _git("-C", owner, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+    base = _git(
+        "-C", owner, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", deadline=deadline
+    )
     if base:
         base = "refs/heads/" + base.removeprefix("refs/remotes/origin/")
     else:
         for candidate in ("refs/heads/main", "refs/heads/master"):
-            if _git("-C", owner, "rev-parse", "--verify", "-q", candidate) is not None:
+            if (
+                _git(
+                    "-C",
+                    owner,
+                    "rev-parse",
+                    "--verify",
+                    "-q",
+                    candidate,
+                    deadline=deadline,
+                )
+                is not None
+            ):
                 base = candidate
                 break
     if not base:
         return True
     commit = _git(
-        "-C", owner, "rev-parse", "--verify", "-q", f"refs/heads/task/{key}^{{commit}}"
+        "-C",
+        owner,
+        "rev-parse",
+        "--verify",
+        "-q",
+        f"refs/heads/task/{key}^{{commit}}",
+        deadline=deadline,
     )
     if not commit:
         try:
@@ -63,10 +95,22 @@ def unresolved_failure(db: sqlite3.Connection, task: str, owner: str, key: str) 
         except OSError:
             worktree = ""
         if worktree:
-            commit = _git("-C", worktree, "rev-parse", "--verify", "HEAD^{commit}")
+            commit = _git(
+                "-C",
+                worktree,
+                "rev-parse",
+                "--verify",
+                "HEAD^{commit}",
+                deadline=deadline,
+            )
     if not commit:
         return True
-    return _git("-C", owner, "merge-base", "--is-ancestor", commit, base) is None
+    return (
+        _git(
+            "-C", owner, "merge-base", "--is-ancestor", commit, base, deadline=deadline
+        )
+        is None
+    )
 
 
 def failure_signature(detail: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -117,6 +161,57 @@ def _failure_reasons(detail: str) -> list[str]:
     ]
 
 
+def similar_failures(
+    db: sqlite3.Connection,
+    task: str,
+    category: str,
+    detail: str,
+    *,
+    limit: int = 2,
+    reason: str | None = None,
+    deadline: float | None = None,
+) -> list[str]:
+    """Find matching indexed failures; reason mode handles unindexed command failures."""
+    signature = failure_signature(detail or "")
+    reasons = _failure_reasons(detail)
+    candidates = db.execute(
+        "SELECT f.task,f.detail,t.owner,t.task_key FROM failures f JOIN tasks t ON t.task=f.task WHERE f.category=? AND f.task!=? AND datetime(f.at)>=datetime('now','-30 days') ORDER BY f.at DESC LIMIT 100",
+        (category, task),
+    ).fetchall()
+    matches = []
+    seen = set()
+    for other, other_detail, owner, key in candidates:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        if reason is None:
+            matches_reason = (
+                failure_signature(other_detail or "") == signature
+                and _failure_reasons(other_detail) == reasons
+            )
+        else:
+            found = re.search(r"(?m)^이유:\s*(.+)$", other_detail or "")
+            matches_reason = bool(
+                found and failure_signature(found.group(1)) == failure_signature(reason)
+            )
+        if other in seen or not matches_reason:
+            continue
+        seen.add(other)
+        resolved = not unresolved_failure(db, other, owner, key, deadline=deadline)
+        matches.append((not resolved, other, other_detail))
+    matches.sort(key=lambda x: x[0])
+    lines = []
+    for unresolved, other, other_detail in matches[:limit]:
+        record = db.execute(
+            "SELECT text FROM coord_log WHERE task=? AND kind IN ('진단','결정','실패') ORDER BY at DESC LIMIT 1",
+            (other,),
+        ).fetchone()
+        text = f"유사 실패: {other} · {'미해결' if unresolved else '해결됨'} · {_failure_summary(category, other_detail)}"
+        if record and record[0]:
+            text += f" · 기록: {record[0]}"
+        lines.append(text)
+    return lines
+
+
 def notification_summary(
     db: sqlite3.Connection,
     task: str,
@@ -164,35 +259,9 @@ def notification_summary(
     ]
     if failures:
         category, detail = failures[0]
-        signature = failure_signature(detail or "")
         reasons = _failure_reasons(detail)
         if reasons:
-            candidates = db.execute(
-                "SELECT f.task,f.detail,t.owner,t.task_key FROM failures f JOIN tasks t ON t.task=f.task WHERE f.category=? AND f.task!=? AND datetime(f.at)>=datetime('now','-30 days') ORDER BY f.at DESC LIMIT 100",
-                (category, task),
-            ).fetchall()
-            matches = []
-            seen = set()
-            for other, other_detail, owner, key in candidates:
-                if (
-                    other in seen
-                    or failure_signature(other_detail or "") != signature
-                    or _failure_reasons(other_detail) != reasons
-                ):
-                    continue
-                seen.add(other)
-                resolved = not unresolved_failure(db, other, owner, key)
-                matches.append((not resolved, other, other_detail))
-            matches.sort(key=lambda x: x[0])
-            for unresolved, other, other_detail in matches[:2]:
-                record = db.execute(
-                    "SELECT text FROM coord_log WHERE task=? AND kind IN ('진단','결정','실패') ORDER BY at DESC LIMIT 1",
-                    (other,),
-                ).fetchone()
-                text = f"유사 실패: {other} · {'미해결' if unresolved else '해결됨'} · {_failure_summary(category, other_detail)}"
-                if record and record[0]:
-                    text += f" · 기록: {record[0]}"
-                lines.append(text)
+            lines.extend(similar_failures(db, task, category, detail, limit=2))
     record = db.execute(
         "SELECT text FROM coord_log WHERE task=? AND kind NOT IN ('지시','경고') AND text NOT LIKE '%inbox-wait 없음%' ORDER BY at DESC LIMIT 1",
         (task,),

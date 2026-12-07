@@ -254,10 +254,14 @@ def main(payload, codex=False, agy=False):
             event.ended_at = datetime.now(UTC).isoformat()
             event.message = str(payload.get("tool_response", payload.get("error", "")))[:4096]
             event.output_paths = [str(task / "logs/job.log")]
-            run_post(event)
+            results = run_post(event)
             state.unlink()
         if agy:
             print("{}")
+        else:
+            messages = [r.message for r in (results or []) if r.name == "failure_recall" and r.message]
+            if messages:
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse" if codex else event_name, "additionalContext": "\n".join(messages)}}, ensure_ascii=False))
 
 
 def execute(task, command, owner=None, session=None, event_json=None):
