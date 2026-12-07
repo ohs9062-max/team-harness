@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import time
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "scripts/th-watch-lib.sh"
 
@@ -178,6 +180,7 @@ def test_context_rollover_request_is_never_skipped(tmp_path: Path) -> None:
     assert run_bash('watch_task_settled "$1"', task).returncode != 0
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_quota_expiration_in_shell_matches_launch(tmp_path: Path) -> None:
     lock = tmp_path / "quota_lock.codex"
     lock.write_text("capacity expires=1\n")

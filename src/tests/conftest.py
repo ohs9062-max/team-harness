@@ -259,3 +259,8 @@ async def sleep_process(tmp_path: Path):
     if proc.returncode is None:
         proc.kill()
         await proc.wait()
+
+
+@pytest.fixture
+def quota_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TH_QUOTA_LOCK", "1")

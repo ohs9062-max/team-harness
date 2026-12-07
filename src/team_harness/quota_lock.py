@@ -1,7 +1,9 @@
 """Shared quota lock expiry calculation."""
 
+from collections.abc import Mapping
 from datetime import datetime
 from datetime import timedelta
+import os
 from pathlib import Path
 import re
 import time
@@ -9,6 +11,14 @@ import time
 
 def expiry_for_message(message: str, now: datetime | None = None) -> int:
     now = now or datetime.now()
+    relative = re.search(r"resets in\s+((?:\d+[dhms]\s*)+)", message, re.I)
+    if relative:
+        units = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+        seconds = sum(
+            int(value) * units[unit.lower()]
+            for value, unit in re.findall(r"(\d+)([dhms])", relative.group(1), re.I)
+        )
+        return int(now.timestamp()) + seconds + 300
     match = re.search(r"try again at\s+(\d{1,2}:\d{2}\s*[AP]M)", message, re.I)
     if match:
         try:
@@ -54,7 +64,9 @@ def lock_expiry(path: Path, content: str) -> float:
     return timestamp + 43200
 
 
-def active(path: Path) -> bool:
+def active(path: Path, env: Mapping[str, str] | None = None) -> bool:
+    if (os.environ if env is None else env).get("TH_QUOTA_LOCK") != "1":
+        return False
     try:
         content = path.read_text(encoding="utf-8", errors="replace")
         expired = lock_expiry(path, content) <= time.time()

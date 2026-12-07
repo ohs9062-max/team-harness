@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
     ("agent", "cli"),
     [("antigravity", "agy"), ("alias_codex", "codex"), ("alias_claude", "claude")],
 )
+@pytest.mark.usefixtures("quota_enabled")
 async def test_spawner_tool_matches_shim(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str, cli: str
 ) -> None:

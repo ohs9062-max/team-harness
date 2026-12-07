@@ -429,11 +429,12 @@ def check(
 
         ignore_budget = actual_env.get("TH_IGNORE_BUDGET", "").strip() == "1"
         if not ignore_budget:
-            budget = _parse_int(
-                actual_env.get("TH_CODEX_5H_BUDGET"), DEFAULT_CODEX_5H_BUDGET
+            budget = _parse_int(actual_env.get("TH_CODEX_5H_BUDGET"), 0)
+            total_tokens = (
+                sum_recent_codex_tokens(_sessions_dir_from_env(actual_env))
+                if budget > 0
+                else 0
             )
-            sessions_dir = _sessions_dir_from_env(actual_env)
-            total_tokens = sum_recent_codex_tokens(sessions_dir)
             if budget > 0 and total_tokens * 10 >= budget * 9:
                 pct = (total_tokens * 100) // budget
                 violations.append(
@@ -454,7 +455,7 @@ def check_warnings(worker_type: str, env: Mapping[str, str] | None = None) -> li
         return []
     if actual_env.get("TH_IGNORE_BUDGET", "").strip() == "1":
         return []
-    budget = _parse_int(actual_env.get("TH_CODEX_5H_BUDGET"), DEFAULT_CODEX_5H_BUDGET)
+    budget = _parse_int(actual_env.get("TH_CODEX_5H_BUDGET"), 0)
     if budget <= 0:
         return []
     sessions_dir = _sessions_dir_from_env(actual_env)

@@ -6,7 +6,7 @@
 #       (워커 생략 시 기본값: codex)
 #       Codex 모델 생략: <작업폴더> [codex] [작업트리] [추가 인자] → gpt-6.1-terra medium
 #       강제: codex 동시 2개, high/sol은 TH_HIGH_REASON, codex는 front matter kind: code만(아니면 TH_CODEX_REASON),
-#       최근 5시간 codex 사용 90% 이상이면 거부. 우회 사유는 work_log에 남는다.
+#       TH_CODEX_5H_BUDGET 양수 설정 시 최근 5시간 사용 90% 이상이면 거부.
 # 정책 변경은 다음 launch부터 적용하며 실행 중 워커는 교체하지 않는다.
 set -euo pipefail
 

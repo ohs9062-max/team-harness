@@ -252,7 +252,9 @@ def _quota(event: ExecEvent) -> StageResult:
 
     event.context["quota_lock"] = event.environment().get(
         "TH_IGNORE_QUOTA_LOCK"
-    ) != "1" and active(_watch_dir(event) / f"quota_lock.{event.tool}")
+    ) != "1" and active(
+        _watch_dir(event) / f"quota_lock.{event.tool}", event.environment()
+    )
     return StageResult("quota_lock", 0)
 
 

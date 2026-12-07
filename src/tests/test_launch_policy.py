@@ -487,3 +487,13 @@ def test_budget_override_with_th_ignore_budget(
     captured = capsys.readouterr()
     assert rc == 0
     assert "override: TH_IGNORE_BUDGET=1" in captured.out
+
+
+def test_default_budget_skips_session_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    from team_harness import launch_policy
+
+    def fail(*args: object, **kwargs: object) -> int:
+        raise AssertionError("session history must not be read")
+
+    monkeypatch.setattr(launch_policy, "sum_recent_codex_tokens", fail)
+    assert launch_policy.check_warnings("codex", {}) == []

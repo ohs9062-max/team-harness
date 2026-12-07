@@ -66,7 +66,9 @@ _API_ERROR_PATTERNS: list[tuple[re.Pattern[str], str, str]] = [
     # Quota / billing
     (
         re.compile(
-            r"insufficient.?quota|billing|insufficient.?(funds|credits)"
+            r"insufficient.?quota|quota exceeded|individual quota reached|"
+            r"usage limit reached|hit your usage limit|capacity exceeded|"
+            r"billing|insufficient.?(funds|credits)"
             r"|exceeded.?budget|payment.?required"
             r"|status[:\s]+402\b",
             re.IGNORECASE,

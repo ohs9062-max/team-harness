@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("parent_max,child_max,ignore", [(10, 4, "0"), (4, 10, "1")])
+@pytest.mark.usefixtures("quota_enabled")
 async def test_child_environment_matches_shim(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

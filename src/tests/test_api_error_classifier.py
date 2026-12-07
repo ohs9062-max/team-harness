@@ -104,3 +104,15 @@ def test_permission_denied_detected():
     )
     assert result is not None
     assert result.category == "auth"
+
+
+def test_quota_exceeded_is_classified_for_auto_continue() -> None:
+    for message in (
+        "ERROR: quota exceeded",
+        "ERROR: individual quota reached",
+        "ERROR: capacity exceeded",
+        "ERROR: usage limit reached",
+    ):
+        result = classify_agent_failure(message)
+        assert result is not None
+        assert result.category == "quota"

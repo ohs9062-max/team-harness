@@ -1335,6 +1335,7 @@ def test_th_launch_claude_worker(test_env: dict):
     )
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_th_watch_recognizes_claude_log_quota(test_env: dict):
     """ops-04: th-watch recognizes quota/rate-limit error in claude.log."""
     task_dir = _create_task_dir(test_env["tmp_path"], "task_claude_quota")
@@ -2115,8 +2116,19 @@ def test_th_watchd_relaunches_only_a_dead_safe_open_step(test_env: dict):
 
 @pytest.mark.parametrize(
     "condition",
-    ("failed", "never", "inspect", "no_steps", "quota", "cap", "recent", "disabled"),
+    (
+        "failed",
+        "never",
+        "inspect",
+        "no_steps",
+        "quota",
+        "quota_error",
+        "cap",
+        "recent",
+        "disabled",
+    ),
 )
+@pytest.mark.usefixtures("quota_enabled")
 def test_th_watchd_does_not_auto_retry_unsafe_or_limited_cases(
     test_env: dict, condition: str
 ):
@@ -2155,6 +2167,8 @@ def test_th_watchd_does_not_auto_retry_unsafe_or_limited_cases(
     )
     if condition == "quota":
         (test_env["watch_dir"] / "quota_lock.codex").write_text("locked\n")
+    if condition == "quota_error":
+        (task_dir / "codex.log").write_text("ERROR: rate limit exceeded\n")
     if condition == "recent":
         (test_env["watch_dir"] / "auto_retries.tsv").write_text(
             f"{int(time.time())}\t{task_dir}\tcollect\n", encoding="utf-8"
@@ -2167,6 +2181,8 @@ def test_th_watchd_does_not_auto_retry_unsafe_or_limited_cases(
     env = {**test_env["env"], "TH_ONCE": "1"}
     if condition == "disabled":
         env["TH_AUTO_RETRY"] = "0"
+    if condition == "quota_error":
+        env["TH_QUOTA_LOCK"] = "0"
 
     watched = subprocess.run(
         [str(SCRIPTS_DIR / "th-watchd.sh")], env=env, capture_output=True, text=True
@@ -2179,6 +2195,7 @@ def test_th_watchd_does_not_auto_retry_unsafe_or_limited_cases(
     )
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_th_launch_expired_capacity_lock_does_not_block_but_quota_does(test_env: dict):
     task_dir = _create_task_dir(test_env["tmp_path"], "task_expired_capacity")
     lock = test_env["watch_dir"] / "quota_lock.codex"
@@ -2909,6 +2926,7 @@ def test_th_launch_handoff_preserves_job_pid_and_embeds_experiment_and_minimal_w
                 proc.wait(timeout=5)
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_th_status_sectioned_table_and_formatting(test_env: dict):
     """Verify sectioned human-readable table: classification, time units, EAW alignment, narrow width, and NO_COLOR."""
     import unicodedata

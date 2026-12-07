@@ -245,6 +245,7 @@ def test_reparented_agy_and_zombie(tmp_path: Path, sandbox: tuple[Path, Path, Pa
 
 
 @pytest.mark.parametrize("event", ["done", "failed", "dead", "quota", "stall"])
+@pytest.mark.usefixtures("quota_enabled")
 def test_watch_events_and_no_duplicate(
     tmp_path: Path,
     sandbox: tuple[Path, Path, Path],
@@ -347,6 +348,7 @@ def test_daemon_loop_does_not_wait_for_summary(
             daemon.wait(timeout=5)
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_summary_quota_locks_remaining_requests(
     tmp_path: Path, sandbox: tuple[Path, Path, Path]
 ):

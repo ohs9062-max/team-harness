@@ -58,6 +58,7 @@ def test_same_basename_tasks_each_occupy_a_slot(
         slots.reserve(tmp_path / "c/task", "codex")
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_quota_applies_to_antigravity_alias(tmp_path: Path):
     directory = tmp_path / "watch"
     directory.mkdir()

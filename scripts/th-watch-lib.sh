@@ -316,6 +316,16 @@ quota_error_line() {
   ' "$log" 2>/dev/null
 }
 
+task_has_current_quota_error() {
+  local task=$1 quota_log
+  for quota_log in "$task/codex.log" "$task/agy.log" "$task/claude.log" "$task/worker.log"; do
+    [[ -f $quota_log ]] || continue
+    log_is_from_current_worker "$task" "$quota_log" || continue
+    [[ -z $(quota_error_line "$quota_log") ]] || return 0
+  done
+  return 1
+}
+
 inspect_context_and_job() {
   local task=$1 lib_dir py_src
   lib_dir=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
@@ -377,6 +387,7 @@ safe_step_auto_retry() {
   # bounded, explicitly safe step, and never changes its worker settings.
   local task=$1 watch_dir=$2 marker=$3 callback_fn=$4 owner=$5
   [[ ! -e $task/STOPPED_BY_USER && ${TH_AUTO_RETRY:-1} != 0 ]] || return 1
+  task_has_current_quota_error "$task" && return 1
 
   local program py_src
   program=$(worker_digest_program)
@@ -664,7 +675,7 @@ inspect_task_event() {
       fi
       "$callback_fn" "$task" "완료" "완료" "$v_res" "$owner"
     fi
-    if [[ $marker_prefix == .th_daemon && $current_worker_alive == 0 && -f $task/.th_digest.done && ! -f $marker.auto_continue ]] && \
+    if [[ $marker_prefix == .th_daemon && $current_worker_alive == 0 && -f $task/.th_digest.done && ! -f $marker.auto_continue ]] && ! task_has_current_quota_error "$task" && \
        [[ -f $task/VERIFIED || -f $task/VERIFY_NONE || -f $task/VERIFY_FAILED ]]; then
       local continue_event before_signature after_signature
       before_signature=$(watch_task_signature "$task")
@@ -717,7 +728,7 @@ inspect_task_event() {
       fi
       "$callback_fn" "$task" "실패" "실패 — $reason" "-" "$owner"
     fi
-    if [[ $marker_prefix == .th_daemon && $current_worker_alive == 0 && $distinct_job_alive != 1 && -f $task/.th_digest.failed && ! -f $marker.auto_continue ]] && \
+    if [[ $marker_prefix == .th_daemon && $current_worker_alive == 0 && $distinct_job_alive != 1 && -f $task/.th_digest.failed && ! -f $marker.auto_continue ]] && ! task_has_current_quota_error "$task" && \
        [[ -f $task/VERIFIED || -f $task/VERIFY_NONE || -f $task/VERIFY_FAILED ]]; then
       local continue_event before_signature after_signature
       before_signature=$(watch_task_signature "$task")
@@ -855,7 +866,9 @@ inspect_task_event() {
     expiry=$(th_python -c 'import sys; from team_harness.quota_lock import expiry_for_message; print(expiry_for_message(sys.argv[1]))' "$line")
     printf '%s | %s | %s | expires=%s\n' "$(date '+%F %R')" "$task" "$line" "$expiry" > "$watch_dir/quota_lock.$lock_type"
     ) 201>"$watch_dir/quota_locks.lock"
-    "$callback_fn" "$task" "워커 오류(쿼터·용량)" "워커 오류(쿼터·용량) — $line (새 $lock_type 실행 잠금: $watch_dir/quota_lock.$lock_type)" "-" "$owner"
+    local lock_notice="쿼터 기록: $watch_dir/quota_lock.$lock_type"
+    [[ ${TH_QUOTA_LOCK:-0} == 1 ]] && lock_notice="새 $lock_type 실행 잠금: $watch_dir/quota_lock.$lock_type"
+    "$callback_fn" "$task" "워커 오류(쿼터·용량)" "워커 오류(쿼터·용량) — $line ($lock_notice)" "-" "$owner"
     # A quota event is non-terminal.  Continue so a later DONE/FAILED marker is
     # still observed on the next pass (and dead-process handling remains intact).
   fi

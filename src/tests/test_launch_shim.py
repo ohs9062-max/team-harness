@@ -414,6 +414,7 @@ def test_active_slot_visible_during_execution(tmp_path: Path) -> None:
     assert not current_workers(tmp_path, "codex", tmp_path / "watch")
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_quota_and_depth_warn_without_blocking(tmp_path: Path) -> None:
     env, _ = setup_cli(tmp_path)
     watch = tmp_path / "watch"

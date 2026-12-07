@@ -146,6 +146,7 @@ def test_experiment_success(completed: Path) -> None:
     assert (completed / ".th_adopt/crosscheck.json").is_file()
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_quota_wait_then_retry(
     completed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

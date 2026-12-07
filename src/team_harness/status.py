@@ -689,9 +689,15 @@ def main(argv: list[str] | None = None) -> int:
                             continue
                         unlock = datetime.fromtimestamp(expiry)
                         fmt = "%H:%M" if unlock.date() == now.date() else "%m-%d %H:%M"
-                        quota_parts.append(f"{rest} 잠김({unlock.strftime(fmt)} 해제)")
+                        quota_parts.append(
+                            f"{rest} 잠김({unlock.strftime(fmt)} 해제)"
+                            if os.environ.get("TH_QUOTA_LOCK") == "1"
+                            else f"{rest} 쿼터 오류 기록({unlock.strftime(fmt)} 만료)"
+                        )
                     except OSError:
-                        quota_parts.append(f"{rest} 잠김")
+                        quota_parts.append(
+                            f"{rest} {'잠김' if os.environ.get('TH_QUOTA_LOCK') == '1' else '쿼터 오류 기록'}"
+                        )
             except OSError:
                 pass
         quota_summary = (

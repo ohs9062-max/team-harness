@@ -133,6 +133,7 @@ def test_research_without_verify_is_excluded(tmp_path: Path) -> None:
     assert stop_policy.continue_stopped_task(tmp_path, tmp_path, tmp_path) == ""
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_quota_lock_prevents_continue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -390,6 +391,7 @@ def test_expired_capacity_lock_allows_continue(
     assert calls == [1]
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_future_capacity_lock_prevents_continue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

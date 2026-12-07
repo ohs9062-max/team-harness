@@ -2,6 +2,7 @@ from datetime import datetime
 import os
 from pathlib import Path
 
+import pytest
 from pytest import MonkeyPatch
 
 from team_harness.quota_lock import expiry_for_message
@@ -14,6 +15,7 @@ def test_time_only_reset_crosses_midnight() -> None:
     ) == datetime(2026, 11, 26, 0, 15)
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_existing_lock_and_logging(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     from team_harness import quota_lock
 
@@ -30,6 +32,7 @@ def test_existing_lock_and_logging(tmp_path: Path, monkeypatch: MonkeyPatch) -> 
     assert (tmp_path / "events.log").read_text().count("[quota expired]") == 1
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_legacy_retry_time_prevents_early_unlock(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -84,6 +87,7 @@ def test_explicit_expiry_and_mtime(tmp_path: Path) -> None:
     assert lock_expiry(lock, lock.read_text()) == lock.stat().st_mtime + 43200
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_invalid_retry_time_uses_twelve_hours(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -101,6 +105,7 @@ def test_invalid_retry_time_uses_twelve_hours(
     assert not quota_lock.active(lock)
 
 
+@pytest.mark.usefixtures("quota_enabled")
 def test_evaluation_exception_blocks(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     from team_harness import quota_lock
 
@@ -113,3 +118,23 @@ def test_evaluation_exception_blocks(tmp_path: Path, monkeypatch: MonkeyPatch) -
     monkeypatch.setattr(quota_lock, "lock_expiry", fail)
     assert quota_lock.active(lock)
     assert not quota_lock.active(tmp_path / "missing")
+
+
+def test_default_lock_does_not_block(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    from team_harness.quota_lock import active
+
+    monkeypatch.delenv("TH_QUOTA_LOCK", raising=False)
+    lock = tmp_path / "quota_lock.agy"
+    lock.write_text("expires=9999999999")
+    assert not active(lock)
+    assert lock.exists()
+
+
+def test_relative_reset_times() -> None:
+    now = datetime(2026, 12, 7, 10, 47)
+    for message, seconds in [
+        ("Resets in 3h10m34s", 11434),
+        ("Resets in 45m", 2700),
+        ("Resets in 2d3h", 183600),
+    ]:
+        assert expiry_for_message(message, now) == int(now.timestamp()) + seconds + 300
