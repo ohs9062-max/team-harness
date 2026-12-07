@@ -109,6 +109,101 @@ def _failure_summary(category: str, detail: str) -> str:
     return " · ".join(parts)[:200]
 
 
+def _failure_reasons(detail: str) -> list[str]:
+    return [
+        m.group(1).strip()
+        for line in (detail or "").splitlines()
+        if (m := re.search(r"\[FAIL\]\s*(.+)", line)) and m.group(1).strip()
+    ]
+
+
+def notification_summary(
+    db: sqlite3.Connection,
+    task: str,
+    notice: str,
+    adoption: bool = False,
+    adoption_folder: str | None = None,
+) -> list[str]:
+    """Compact read-only context for one notification."""
+    row = db.execute("SELECT state FROM tasks WHERE task=?", (task,)).fetchone()
+    lines = [f"작업: {task}", f"상태: {row[0]}" if row and row[0] else ""]
+    if adoption:
+        verdict = db.execute(
+            "SELECT verdict,counterexample FROM adoptions WHERE folder=? ORDER BY at DESC LIMIT 1",
+            (adoption_folder or task.rstrip("/") + "/.th_adopt",),
+        ).fetchone()
+        if verdict:
+            parts = [
+                f"판정: {verdict[0]}"
+                if verdict[0] and str(verdict[0]) not in notice
+                else "",
+                f"반례: {verdict[1]}"
+                if verdict[1] and str(verdict[1]) not in notice
+                else "",
+            ]
+            if any(parts):
+                lines.append("채택 검증: " + " · ".join(x for x in parts if x))
+    failures = db.execute(
+        "SELECT category,detail FROM failures WHERE task=? ORDER BY at DESC LIMIT 2",
+        (task,),
+    ).fetchall()
+    for _category, detail in failures:
+        reasons = _failure_reasons(detail)
+        if not reasons and detail:
+            reasons = [" ".join(detail.split())]
+        for reason in reasons[-2:]:
+            if reason not in notice:
+                lines.append(f"실패 이유: {reason}")
+    lines = lines[
+        : (
+            3
+            if adoption and len(lines) > 2 and lines[2].startswith("채택 검증:")
+            else 2
+        )
+        + 2
+    ]
+    if failures:
+        category, detail = failures[0]
+        signature = failure_signature(detail or "")
+        reasons = _failure_reasons(detail)
+        if reasons:
+            candidates = db.execute(
+                "SELECT f.task,f.detail,t.owner,t.task_key FROM failures f JOIN tasks t ON t.task=f.task WHERE f.category=? AND f.task!=? AND datetime(f.at)>=datetime('now','-30 days') ORDER BY f.at DESC LIMIT 100",
+                (category, task),
+            ).fetchall()
+            matches = []
+            seen = set()
+            for other, other_detail, owner, key in candidates:
+                if (
+                    other in seen
+                    or failure_signature(other_detail or "") != signature
+                    or _failure_reasons(other_detail) != reasons
+                ):
+                    continue
+                seen.add(other)
+                resolved = not unresolved_failure(db, other, owner, key)
+                matches.append((not resolved, other, other_detail))
+            matches.sort(key=lambda x: x[0])
+            for unresolved, other, other_detail in matches[:2]:
+                record = db.execute(
+                    "SELECT text FROM coord_log WHERE task=? AND kind IN ('진단','결정','실패') ORDER BY at DESC LIMIT 1",
+                    (other,),
+                ).fetchone()
+                text = f"유사 실패: {other} · {'미해결' if unresolved else '해결됨'} · {_failure_summary(category, other_detail)}"
+                if record and record[0]:
+                    text += f" · 기록: {record[0]}"
+                lines.append(text)
+    record = db.execute(
+        "SELECT text FROM coord_log WHERE task=? AND kind NOT IN ('지시','경고') AND text NOT LIKE '%inbox-wait 없음%' ORDER BY at DESC LIMIT 1",
+        (task,),
+    ).fetchone()
+    if record and record[0] and record[0] not in notice:
+        if len(lines) >= 6:
+            lines = lines[:5]
+        lines.append(f"코디네이터: {record[0]}")
+    return [" ".join(line.split())[:300] for line in lines if line][:6]
+
+
 def normalize_workspace(workspace: str) -> str:
     path = Path(workspace).expanduser().resolve()
     try:
@@ -279,6 +374,8 @@ def why(target: str, limit: int = 30, *, readonly: bool = False) -> str:
             ).fetchone()
             unresolved = unresolved_failure(db, task, owner, key)
             summary = _failure_summary(failure[0], failure[1])
+            for reason in _failure_reasons(failure[1]):
+                lines.append(f"실패 이유: {reason}")
             if not unresolved:
                 lines.append(f"지난 실패(해결됨): {summary}")
             else:

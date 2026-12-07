@@ -141,7 +141,7 @@ def test_events_recall_uses_specific_task(
     )
     recall_hook.main()
     output = capsys.readouterr().out
-    assert output.count("작업: /x/repo/_outputs/t1") == 2
+    assert output.count("작업: /x/repo/_outputs/t1") == 1
     assert "작업: /x/repo\n" not in output
 
 
@@ -191,8 +191,8 @@ def test_problem_events_readonly_and_boundaries(
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(lines) + "\n"))
     recall_hook.main()
     out = capsys.readouterr().out
-    assert out.count("작업: " + base + "\n") == 2
-    assert "채택 검증: FAIL · 반례: counter" in out
+    assert out.count("작업: " + base + "\n") == 1
+    assert "채택 검증: 판정: FAIL · 반례: counter" in out
     assert all(len(line) <= 300 for line in out.splitlines() if line not in lines)
     assert all(line in out for line in lines)
 
@@ -251,3 +251,119 @@ def test_problem_events_large_index(
     recall_hook.main()
     assert time.monotonic() - start < 1
     assert "작업: /repo/task1499" in capsys.readouterr().out
+
+
+def test_k75_problem_kinds_and_failure_reasons(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
+    monkeypatch.setattr(recall_hook.signal, "alarm", lambda seconds: 0)
+    monkeypatch.setattr(sys, "argv", ["recall_hook", "events"])
+    with sqlite3.connect(tmp_path / "th.db") as db:
+        db.executescript(state_index.SCHEMA)
+        db.execute("INSERT INTO tasks(task,state) VALUES('/repo/a','failed')")
+        db.execute(
+            "INSERT INTO failures(task,at,category,detail) VALUES('/repo/a','2026-12-07','검증 실패','- verify: [FAIL] 실제 원인')"
+        )
+    for notice in (
+        "t | /repo/a | 자동 계속 | 소진 | -",
+        "t | /repo/a | 완료 | 완료 | FAIL",
+        "t | /repo/a | 관찰 종료 | 종료 | FAIL",
+        "자동 독립 검증 시작 실패 — /repo/a: 오류",
+    ):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(notice + "\n"))
+        recall_hook.main()
+        output = capsys.readouterr().out
+        assert "실패 이유: 실제 원인" in output
+        assert len(output.splitlines()) <= 7
+    for notice in (
+        "t | /repo/a | 완료 | 완료 | 대기",
+        "t | /repo/a | 채택 검증 | PASS | -",
+        "t | /repo/a | 손실 리포트 | 실패 | -",
+    ):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(notice + "\n"))
+        recall_hook.main()
+        assert capsys.readouterr().out == notice + "\n"
+
+
+def test_k75_similar_failures_prioritize_resolved_and_distinguish_causes() -> None:
+    with sqlite3.connect(":memory:") as db:
+        db.executescript(state_index.SCHEMA)
+        db.executemany(
+            "INSERT INTO tasks(task,state) VALUES (?,?)",
+            [("/a", "failed"), ("/b", "verified"), ("/c", "failed")],
+        )
+        db.executemany(
+            "INSERT INTO failures(task,at,category,detail) VALUES (?,datetime('now'),'검증 실패',?)",
+            [
+                ("/a", "- verify: [FAIL] 원인 하나"),
+                ("/b", "- verify: [FAIL] 원인 하나"),
+                ("/c", "- verify: [FAIL] 원인 둘"),
+            ],
+        )
+        db.execute(
+            "INSERT INTO coord_log(task,at,kind,text) VALUES('/a',datetime('now'),'결정','판단 기록')"
+        )
+        result = "\n".join(state_recall.notification_summary(db, "/a", ""))
+        assert "유사 실패: /b · 해결됨" in result
+        assert "유사 실패: /c" not in result
+        assert "판단 기록" in result
+
+
+def test_k75_real_adoption_notices_without_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
+    monkeypatch.setattr(recall_hook.signal, "alarm", lambda seconds: 0)
+    monkeypatch.setattr(sys, "argv", ["recall_hook", "events"])
+    with sqlite3.connect(tmp_path / "th.db") as db:
+        db.executescript(state_index.SCHEMA)
+        for name in ("fail", "hold", "pass"):
+            db.execute(
+                "INSERT INTO tasks(task,state) VALUES (?, 'done')",
+                (f"/repo/{name}/.th_adopt/terra",),
+            )
+            db.execute(
+                "INSERT INTO adoptions(folder,verdict,counterexample,at) VALUES (?,?,?,?)",
+                (f"/repo/{name}/.th_adopt", "DB판정", f"DB반례-{name}", "2026"),
+            )
+    fail = "2026-12-01 09:39 | repo/fail/.th_adopt/terra | 채택 검증 | 채택 검증 FAIL — 주장 | -"
+    hold = "2026-12-02 14:20 | repo/hold/.th_adopt/terra | 채택 검증 | 채택 검증 보류 — 주장 | -"
+    passed = "2026-12-03 14:20 | repo/pass/.th_adopt/terra | 채택 검증 | 채택 검증 PASS — FAIL 주장, 보류 반례 | -"
+    for notice, name in ((fail, "fail"), (hold, "hold")):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(notice + "\n"))
+        recall_hook.main()
+        out = capsys.readouterr().out
+        assert f"작업: /repo/{name}/.th_adopt/terra" in out
+        assert f"판정: DB판정 · 반례: DB반례-{name}" in out
+    monkeypatch.setattr(sys, "stdin", io.StringIO(passed + "\n"))
+    recall_hook.main()
+    assert capsys.readouterr().out == passed + "\n"
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO("\n".join((fail, passed, hold, fail)) + "\n")
+    )
+    recall_hook.main()
+    out = capsys.readouterr().out
+    assert out.count("작업: /repo/fail/.th_adopt/terra") == 1
+    assert out.count("작업: /repo/hold/.th_adopt/terra") == 1
+    assert "작업: /repo/pass" not in out
+
+
+def test_k75_pass_mentions_do_not_attach_adoption_to_other_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
+    monkeypatch.setattr(recall_hook.signal, "alarm", lambda seconds: 0)
+    monkeypatch.setattr(sys, "argv", ["recall_hook", "events"])
+    with sqlite3.connect(tmp_path / "th.db") as db:
+        db.executescript(state_index.SCHEMA)
+        db.execute("INSERT INTO tasks(task,state) VALUES('/repo/a','failed')")
+        db.execute(
+            "INSERT INTO adoptions(folder,verdict,counterexample,at) VALUES('/repo/a/.th_adopt','DB판정','DB반례','2026')"
+        )
+    notices = "t | /repo/a | 실패 | 오류\nt | /repo/a/.th_adopt/terra | 채택 검증 | 채택 검증 PASS — FAIL 주장과 보류 반례 | -\n"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(notices))
+    recall_hook.main()
+    out = capsys.readouterr().out
+    assert "작업: /repo/a" in out
+    assert "DB반례" not in out

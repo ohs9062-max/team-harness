@@ -11,6 +11,12 @@ import sys
 from team_harness import state_recall
 
 
+def adoption_problem(verdict: str) -> bool:
+    return bool(
+        re.match(r"(?:채택 검증\s+)?(?:FAIL\b|보류(?:\s|$|[—:]))", verdict, re.I)
+    )
+
+
 def main() -> None:
     signal.alarm(2)
     if os.environ.get("TH_AUTO_RECALL") == "0":
@@ -49,64 +55,94 @@ def main() -> None:
         ) as db:
             tasks = [row[0] for row in db.execute("SELECT task FROM tasks")]
             result: list[str] = []
-            count = 0
-            additions = 0
-            for line in data.splitlines():
+            seen: set[str] = set()
+            lines = data.splitlines()
+            for line in lines:
                 result.append(line)
                 fields = [part.strip() for part in line.split("|")]
-                if count >= 2 or additions >= 40:
-                    continue
                 if len(fields) < 3:
-                    # Older inbox entries use a leading kind followed by a path.
                     legacy = re.fullmatch(r"(실패|중단)\s+(\S+)", line.strip())
-                    if not legacy:
+                    start_failure = re.search(
+                        r"자동 독립 검증 시작 실패\s*—\s*(\S+?):\s*.+", line
+                    )
+                    if legacy:
+                        kind, name = legacy.groups()
+                    elif start_failure:
+                        kind, name = "실패", start_failure.group(1)
+                    else:
                         continue
-                    kind, name = legacy.groups()
                 else:
                     name, kind = fields[1:3]
                 adoption = kind == "채택 검증"
                 verdict = fields[3] if len(fields) > 3 else ""
+                inspection = fields[4] if len(fields) > 4 else ""
                 problem = (
                     "실패" in kind
                     or "중단" in kind
                     or kind == "워커 오류(쿼터·용량)"
                     or (
-                        kind == "검증 결과"
-                        and len(fields) > 4
-                        and bool(re.match(r"(?:FAIL|실패)(?:\b|\s|$)", fields[4], re.I))
+                        kind in ("검증 결과", "완료", "관찰 종료")
+                        and bool(
+                            re.match(r"(?:FAIL|실패)(?:\b|\s|$)", inspection, re.I)
+                        )
                     )
-                    or (
-                        adoption
-                        and bool(re.search(r"(?:\bFAIL\b|보류)", verdict, re.I))
-                    )
+                    or (kind == "자동 계속" and bool(re.search(r"소진|실패", verdict)))
+                    or (adoption and adoption_problem(verdict))
                 )
                 if not problem:
                     continue
-                name = re.sub(r"/\.th_adopt/[^/]+/?$", "", name).rstrip("/")
+                original_name = name.rstrip("/")
+                name = re.sub(r"/\.th_adopt/[^/]+$", "", original_name)
                 matches = [
                     task for task in tasks if task == name or task.endswith("/" + name)
                 ]
-                if len(matches) != 1:
+                if not matches and adoption and name != original_name:
+                    matches = [
+                        task
+                        for task in tasks
+                        if task == original_name or task.endswith("/" + original_name)
+                    ]
+                if len(matches) != 1 or matches[0] in seen or len(seen) >= 2:
                     continue
                 task = matches[0]
-                extra = state_recall.why(task, 12, readonly=True).splitlines()
-                if adoption:
-                    row = db.execute(
-                        "SELECT verdict,counterexample FROM adoptions WHERE folder=? ORDER BY at DESC LIMIT 1",
-                        (task.rstrip("/") + "/.th_adopt",),
-                    ).fetchone()
-                    if row:
-                        extra.insert(
-                            0,
-                            f"채택 검증: {row[0] or '없음'} · 반례: {row[1] or '없음'}",
-                        )
-                extra = [
-                    " ".join(text.splitlines())[:300]
-                    for text in extra[: 40 - additions]
-                ]
-                result.extend(extra)
-                additions += len(extra)
-                count += 1
+                seen.add(task)
+                adoption_folder = None
+                for item in lines:
+                    parts = [part.strip() for part in item.split("|")]
+                    if (
+                        len(parts) < 4
+                        or parts[2] != "채택 검증"
+                        or not adoption_problem(parts[3])
+                    ):
+                        continue
+                    notice_name = parts[1].rstrip("/")
+                    parent = re.sub(r"/\.th_adopt/[^/]+$", "", notice_name)
+                    parents = [
+                        t for t in tasks if t == parent or t.endswith("/" + parent)
+                    ]
+                    selected = parents
+                    if not parents and parent != notice_name:
+                        selected = [
+                            t
+                            for t in tasks
+                            if t == notice_name or t.endswith("/" + notice_name)
+                        ]
+                    if selected == [task]:
+                        adoption_folder = (
+                            task
+                            if parent == notice_name
+                            else re.sub(r"/\.th_adopt/[^/]+$", "", task)
+                        ) + "/.th_adopt"
+                        break
+                result.extend(
+                    state_recall.notification_summary(
+                        db,
+                        task,
+                        "\n".join(lines),
+                        adoption_folder is not None,
+                        adoption_folder,
+                    )
+                )
         print("\n".join(result), end="\n" if data.endswith("\n") else "")
     except Exception:
         print(data, end="")
