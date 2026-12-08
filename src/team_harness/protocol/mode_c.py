@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 from threading import Lock
 import time
 from typing import Any
@@ -279,7 +280,12 @@ class TeamHarnessAgentRunner:
                             "TASK_HISTORY", task_key=task_key, text=text
                         )
                     else:
-                        print(text)
+                        print(
+                            text,
+                            file=sys.stderr
+                            if text.startswith("DB 이력 조회 실패:")
+                            else sys.stdout,
+                        )
             except Exception:
                 pass
 

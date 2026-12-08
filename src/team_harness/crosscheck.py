@@ -568,7 +568,9 @@ def adopt(args: argparse.Namespace) -> int:
     try:
         from team_harness.state_recall import topic_recall
 
-        recalled = topic_recall(workspace, f"{claim} {task.name}", str(task))
+        recalled = topic_recall(
+            workspace, f"{claim} {task.name}", str(task), report_failure=True
+        )
         if recalled:
             print("\n".join(recalled), file=sys.stderr)
     except Exception:

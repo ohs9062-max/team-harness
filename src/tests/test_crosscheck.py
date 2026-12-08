@@ -631,7 +631,7 @@ def test_adopt_launch_failure_reaches_watch_once(
 
 
 def test_adopt_original_task_is_readable_and_launches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     task = tmp_path / "task"
     task.mkdir()
@@ -665,6 +665,7 @@ def test_adopt_original_task_is_readable_and_launches(
         folder=str(task), claim="claim", source=[str(source)], two=False, worker="codex"
     )
     assert cc.adopt(args) == 0
+    assert "DB 이력 조회 실패: DB 없음" in capsys.readouterr().err
     worker = task / ".th_adopt/terra"
     assert not (worker / "LAUNCH_FAILED").exists()
     assert (worker / "source/original-task.md").read_text() == original

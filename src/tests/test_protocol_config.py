@@ -1856,3 +1856,22 @@ async def test_20_25_mode_a_handoff_separates_lane_and_agent(
     assert w2_resp["lane"] == "worker_2"
     assert w2_resp["agent"] == "codex"
     assert w2_resp["agent_type"] == "codex"
+
+
+@pytest.mark.asyncio
+async def test_runner_reports_missing_recall_to_stderr(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "missing-watch"))
+    monkeypatch.delenv("TH_ROLE", raising=False)
+    config = Config()
+    config.agent_templates = {
+        "codex": AgentTemplate(command=("sh", "-lc", "echo hi"), model_flag=None)
+    }
+    runner = TeamHarnessAgentRunner(config=config, log_dir=tmp_path, verbose=False)
+    await runner.run_agent(
+        agent_type="codex", prompt="hi", cwd=str(tmp_path), timeout_sec=10
+    )
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "DB 이력 조회 실패: DB 없음" in output.err

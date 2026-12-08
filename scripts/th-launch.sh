@@ -39,10 +39,6 @@ journal_append() {
 (( $# >= 1 )) || { echo '사용: th-launch.sh <작업폴더> [codex|agy|claude] <모델> <effort> <작업트리> [추가 인자]'; exit 2; }
 task_dir=$(realpath "$1"); shift
 py_src=$(cd "$script_dir/../src" && pwd)
-if [[ ${TH_PREFLIGHT_ONLY:-0} != 1 && ${TH_AUTO_RECALL:-1} != 0 ]]; then
-  recall_key=$(sed -n 's/^task_key:[[:space:]]*//p' "$task_dir/task.md" 2>/dev/null | head -n 1 || true)
-  timeout 2s "$script_dir/th-env.sh" -m team_harness.recall_hook launch "$task_dir" "$recall_key" 2>/dev/null || true
-fi
 # Preflight must remain usable while a worker is alive. Real launches serialize
 # all checks and mutations for the task until the new identity is registered.
 if [[ ${TH_PREFLIGHT_ONLY:-0} != 1 ]]; then
@@ -195,6 +191,10 @@ while IFS= read -r line; do
   fi
 done <<< "$policy_out"
 [[ -f $suffix ]] || { echo "worker_suffix.md 없음(최신 정책을 붙일 수 없음): $suffix"; exit 1; }
+if [[ ${TH_AUTO_RECALL:-1} != 0 ]]; then
+  recall_key=$(sed -n 's/^task_key:[[:space:]]*//p' "$task_dir/task.md" 2>/dev/null | head -n 1 || true)
+  timeout 2s "$script_dir/th-env.sh" -m team_harness.recall_hook launch "$task_dir" "$recall_key" 2>/dev/null || true
+fi
 
 ctx_prep_file=$(mktemp "${TMPDIR:-/tmp}/th-launch-ctx.XXXXXX")
 admission_slot=""

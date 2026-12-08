@@ -13,6 +13,7 @@ inbox="$owner/.claude/inbox.md"
 
 if [[ ${1:-} != prompt ]]; then
   session_payload=$(cat)
+  printf '%s' "$session_payload" | timeout 1s "$script_dir/th-env.sh" -m team_harness.recall_hook session "$workspace" 2>/dev/null || true
   printf '%s' "$session_payload" | th_python "$script_dir/../src/team_harness/doc_triggers.py" "$workspace" || true
   status="$workspace/.claude/current_status.md"
   [[ -f $status ]] || status="$owner/.claude/current_status.md"
@@ -24,7 +25,14 @@ fi
 
 if [[ ${1:-} == prompt ]]; then
   prompt_payload=$(cat)
-  printf '%s' "$prompt_payload" | timeout 1s "$script_dir/th-env.sh" -m team_harness.recall_hook prompt "$workspace" 2>/dev/null || true
+  printf '%s' "$prompt_payload" | timeout 1s bash -c '
+    payload=$(cat)
+    rc=0
+    printf "%s" "$payload" | timeout 0.8s "$1/th-env.sh" -m team_harness.recall_hook prompt "$2" 2>/dev/null || rc=$?
+    if [[ $rc == 124 ]]; then
+      printf "%s" "$payload" | "$1/th-env.sh" -m team_harness.recall_hook timeout "$2" 2>/dev/null || true
+    fi
+  ' _ "$script_dir" "$workspace" || true
   th_python "$script_dir/../src/team_harness/policy_notice.py" "$workspace" || true
   offset_file="$workspace/.claude/.inbox_offset"
   mkdir -p "$(dirname "$offset_file")"

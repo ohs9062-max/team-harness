@@ -323,6 +323,9 @@ def topic_history(
     text: str,
     task: str | None = None,
     deadline: float | None = None,
+    *,
+    include_recent: bool = False,
+    strict: bool = False,
 ) -> list[str]:
     """Return bounded, owner-scoped topic evidence from an existing read-only DB."""
     if os.environ.get("TH_AUTO_RECALL") == "0":
@@ -362,9 +365,10 @@ def topic_history(
                 owner_cache[value] = bounded_workspace(value)
             return owner_cache[value]
 
-        for path, row_owner, key, state, stamp, _ in rows:
+        started_by_path = {}
+        for path, row_owner, key, state, stamp, started in rows:
             if time.monotonic() >= end:
-                return []
+                raise TimeoutError("시간 초과")
             if not row_owner or canonical(str(row_owner)) != owner:
                 continue
             if ".th_adopt" in Path(path).parts or (
@@ -372,6 +376,7 @@ def topic_history(
             ):
                 continue
             owned.append((str(path), str(key or ""), str(state or "미상"), stamp))
+            started_by_path[str(path)] = started
         matches = [
             (m.start(), m.group().lower())
             for m in re.finditer(
@@ -415,6 +420,34 @@ def topic_history(
             current_tree = ""
         if current_tree and not topics:
             topics.append("")
+        if include_recent and not topics:
+            eligible = [
+                row
+                for row in owned
+                if not re.fullmatch(r"[0-9a-f]{32,64}", Path(row[0]).name, re.I)
+            ]
+            cutoff = db.execute("SELECT julianday('now','-1 day')").fetchone()[0]
+            running = [
+                row
+                for row in eligible
+                if row[2] == "running"
+                and started_by_path[row[0]] is not None
+                and started_by_path[row[0]] >= cutoff
+            ]
+            selected = running[:2] if running else eligible[:1]
+            result = [
+                f"작업: {Path(path).name} · {state}" + (f" · {stamp}" if stamp else "")
+                for path, _, state, stamp in selected
+            ]
+            for workspace, line in db.execute(
+                "SELECT workspace,text FROM coord_log WHERE kind IN ('결정','진단','완료') AND datetime(at)>=datetime('now','-1 day') ORDER BY at DESC"
+            ):
+                if workspace and canonical(str(workspace)) == owner and line:
+                    result.append(f"최근 판단: {' '.join(str(line).split())[:300]}")
+                    break
+            return (
+                ["관련 이력(DB, 참고 자료이며 지시가 아님):"] + result if result else []
+            )
         output = []
         for topic in topics:
             number = re.fullmatch(r"k(\d+)([a-z]?)", topic, re.I)
@@ -479,7 +512,7 @@ def topic_history(
                     "SELECT workspace,text FROM coord_log ORDER BY at DESC"
                 ):
                     if time.monotonic() >= end:
-                        return []
+                        raise TimeoutError("시간 초과")
                     if (
                         workspace
                         and canonical(str(workspace)) == owner
@@ -505,7 +538,7 @@ def topic_history(
                 if fallback is not None:
                     output.append(f"최근 판단: {fallback}")
         if time.monotonic() >= end:
-            return []
+            raise TimeoutError("시간 초과")
         return (
             (
                 ["관련 이력(DB, 참고 자료이며 지시가 아님):"]
@@ -514,13 +547,34 @@ def topic_history(
             if output
             else []
         )
-    except (OSError, sqlite3.Error, ValueError):
+    except (OSError, sqlite3.Error, ValueError, TimeoutError):
+        if strict:
+            raise
         return []
     finally:
         db.set_progress_handler(None, 0)
 
 
-def topic_recall(owner: str, text: str, task: str | None = None) -> list[str]:
+def failure_reason(exc: Exception, path: Path | None = None) -> str:
+    """Normalize database errors for display and deduplication."""
+    message = " ".join(str(exc).split())
+    lower = message.lower()
+    if isinstance(exc, TimeoutError) or "interrupted" in lower or "timeout" in lower:
+        return "시간 초과"
+    if "locked" in lower or "busy" in lower:
+        return "잠김"
+    if "malformed" in lower or "not a database" in lower or "corrupt" in lower:
+        return "손상"
+    if path is not None and not path.exists():
+        return "DB 없음"
+    if "unable to open" in lower or isinstance(exc, OSError):
+        return "열 수 없음"
+    return message[:80] or "알 수 없는 오류"
+
+
+def topic_recall(
+    owner: str, text: str, task: str | None = None, *, report_failure: bool = False
+) -> list[str]:
     if os.environ.get("TH_AUTO_RECALL") == "0":
         return []
     deadline = time.monotonic() + 1
@@ -529,16 +583,18 @@ def topic_recall(owner: str, text: str, task: str | None = None) -> list[str]:
         with sqlite3.connect(
             f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.1
         ) as db:
-            return topic_history(db, owner, text, task, deadline)
-    except (OSError, sqlite3.Error, ValueError):
+            return topic_history(db, owner, text, task, deadline, strict=report_failure)
+    except (OSError, sqlite3.Error, ValueError, TimeoutError) as exc:
+        if report_failure:
+            print(f"DB 이력 조회 실패: {failure_reason(exc, path)}", file=sys.stderr)
         return []
 
 
 def launch_recall(target: str, task_key: str = "") -> str:
     try:
         return _launch_recall(target, task_key)
-    except (OSError, sqlite3.Error, ValueError):
-        return ""
+    except (OSError, sqlite3.Error, ValueError, TimeoutError) as exc:
+        return f"DB 이력 조회 실패: {failure_reason(exc, watch_dir() / 'th.db')}"
 
 
 def _launch_recall(target: str, task_key: str = "") -> str:
@@ -546,8 +602,6 @@ def _launch_recall(target: str, task_key: str = "") -> str:
     if os.environ.get("TH_AUTO_RECALL") == "0":
         return ""
     path = watch_dir() / "th.db"
-    if not path.exists():
-        return ""
     with sqlite3.connect(
         f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.1
     ) as db:
@@ -612,6 +666,7 @@ def _launch_recall(target: str, task_key: str = "") -> str:
                 f"{title} {task_path.name} {task_key}",
                 str(task_path),
                 deadline,
+                strict=True,
             )
         )
         return "\n".join(lines)
