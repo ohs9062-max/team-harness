@@ -50,10 +50,19 @@ def unresolved_failure(
     ).fetchone()
     if not row:
         return False
-    if db.execute(
-        "SELECT 1 FROM coord_log WHERE task=? AND kind IN ('완료','결정') AND julianday(at)>julianday(?) LIMIT 1",
+    evidence = db.execute(
+        "SELECT text FROM coord_log WHERE task=? AND kind IN ('완료','결정') AND julianday(at)>julianday(?)",
         (task, row[0]),
-    ).fetchone():
+    )
+    if any(
+        len(text) < 400
+        and not re.search(
+            r"FAIL|보류|미해결|기각|재시도|\bretry\b|\bpending\b|\bunresolved\b",
+            text,
+            re.IGNORECASE,
+        )
+        for (text,) in evidence
+    ):
         return False
     if not owner or not key:
         return True

@@ -178,7 +178,7 @@ def _correct_verdict(
     )
 
 
-def _coord_log_kind(line: str) -> str:
+def _legacy_coord_log_kind(line: str) -> str:
     parts = line.split("|", 2)
     field = parts[1].strip() if len(parts) > 1 else ""
     match = re.match(
@@ -193,6 +193,107 @@ def _coord_log_kind(line: str) -> str:
     if "FAIL" in field[:20] or "실패" in field[:20]:
         return "실패"
     return "기타"
+
+
+def _coord_log_kind(line: str) -> str:
+    legacy = _legacy_coord_log_kind(line)
+    if legacy != "기타":
+        return legacy
+    parts = line.split("|", 2)
+    field = parts[1].strip() if len(parts) > 1 else ""
+    words = [word.strip() for word in re.split(r"[·/,:()]+", field)]
+    priorities = (
+        ("결정", {"결정", "판정", "채택", "기각"}),
+        ("실패", {"실패", "FAIL"}),
+        ("진단", {"원인", "진단", "판단"}),
+        ("완료", {"완료", "완료확인"}),
+        ("지시", {"지시", "승인"}),
+        ("시작", {"시작"}),
+        ("질문", {"질문"}),
+        ("교훈", {"교훈"}),
+        ("실수", {"실수"}),
+    )
+    return next(
+        (kind for kind, names in priorities if names.intersection(words)), "기타"
+    )
+
+
+class _CoordTasks:
+    """Build lookups once; matching cost depends on text, not task count."""
+
+    def __init__(self, rows: list[tuple[str, str | None]]):
+        self.paths = {task for task, _ in rows}
+        self.owners: dict[str, str] = {}
+        self.names: dict[tuple[str, str], list[str]] = {}
+        for task, owner in rows:
+            name = Path(task).name
+            if (
+                owner
+                and ".th_adopt" not in Path(task).parts
+                and len(name) >= 8
+                and re.search(r"[0-9_]", name)
+            ):
+                self.names.setdefault((self._owner(owner), name), []).append(task)
+
+    def _owner(self, raw: str) -> str:
+        if raw not in self.owners:
+            root = Path(raw).resolve()
+            try:
+                dotgit = root / ".git"
+                if dotgit.is_file():
+                    content = dotgit.read_text().strip()
+                    if content.startswith("gitdir: "):
+                        gitdir = Path(content[8:])
+                        if not gitdir.is_absolute():
+                            gitdir = root / gitdir
+                        common = (
+                            gitdir / (gitdir / "commondir").read_text().strip()
+                        ).resolve()
+                        if common.name == ".git":
+                            root = common.parent
+            except OSError:
+                pass
+            self.owners[raw] = str(root)
+        return self.owners[raw]
+
+    def match(
+        self, line: str, workspace: str, *, truncated: bool = False
+    ) -> str | None:
+        if truncated:
+            return None
+        # Try only path-shaped substrings ending at a delimiter; dictionary lookups
+        # also allow spaces inside a registered path without scanning all tasks.
+        starts = list(re.finditer(r"(?<![A-Za-z0-9_./-])/", line))
+        masked = list(line)
+        for start in starts:
+            tail = line[start.start() :]
+            stop = re.search(r"[|,;:()<>\"'`]", tail)
+            if stop:
+                tail = tail[: stop.start()]
+            candidates: list[str] = []
+            for end in [m.start() for m in re.finditer(r"\s+", tail)] + [len(tail)]:
+                candidate = tail[:end].rstrip(".]/")
+                if candidate.endswith("/task.md"):
+                    candidate = candidate.removesuffix("/task.md")
+                if candidate in self.paths:
+                    candidates.append(candidate)
+            if candidates:
+                return max(candidates, key=len)
+            token = re.match(r"[^\s|,;:()<>\"'`]+", tail)
+            if token:
+                masked[start.start() : start.start() + len(token.group())] = " " * len(
+                    token.group()
+                )
+        line = "".join(masked)
+        owner = self._owner(workspace)
+        for token in re.finditer(r"[A-Za-z0-9_-]+", line):
+            name = token.group()
+            if len(name) < 8 or not re.search(r"[0-9_]", name):
+                continue
+            matches = self.names.get((owner, name), [])
+            if len(matches) == 1:
+                return matches[0]
+        return None
 
 
 WORKER_KINDS = ("하위 워커", "job", "작업")
@@ -282,20 +383,6 @@ def update(
             row[1] for row in db.execute("PRAGMA table_info(processes)")
         }:
             db.execute("ALTER TABLE processes ADD COLUMN route_key TEXT")
-        if not db.execute(
-            "SELECT 1 FROM meta WHERE key='coord_log_kind_version' AND value='1'"
-        ).fetchone():
-            for rowid, text in db.execute(
-                "SELECT rowid, text FROM coord_log WHERE kind='기타'"
-            ).fetchall():
-                kind = _coord_log_kind(text)
-                if kind != "기타":
-                    db.execute(
-                        "UPDATE coord_log SET kind=? WHERE rowid=?", (kind, rowid)
-                    )
-            db.execute(
-                "INSERT OR REPLACE INTO meta VALUES ('coord_log_kind_version','1')"
-            )
         now = datetime.now(UTC).isoformat()
         db.execute(
             "INSERT INTO meta VALUES ('schema_version','3') ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value != excluded.value"
@@ -597,7 +684,52 @@ def update(
             for r in (observed or [])
             if r["workspace"] and Path(r["workspace"]).is_absolute()
         )
-        known = {p.name: str(p) for p in tasks}
+        known: _CoordTasks | None = None
+
+        def coord_tasks() -> _CoordTasks:
+            nonlocal known
+            if known is None:
+                owners = dict(db.execute("SELECT task, owner FROM tasks").fetchall())
+                for task in tasks:
+                    if str(task) not in owners:
+                        owners[str(task)] = _read(task / ".th_owner").strip() or None
+                known = _CoordTasks(list(owners.items()))
+            return known
+
+        if not db.execute(
+            "SELECT 1 FROM meta WHERE key='coord_log_kind_version' AND value='1'"
+        ).fetchone():
+            for rowid, text in db.execute(
+                "SELECT rowid, text FROM coord_log WHERE kind='기타'"
+            ).fetchall():
+                kind = _coord_log_kind(text)
+                if kind != "기타":
+                    db.execute(
+                        "UPDATE coord_log SET kind=? WHERE rowid=?", (kind, rowid)
+                    )
+            db.execute(
+                "INSERT OR REPLACE INTO meta VALUES ('coord_log_kind_version','1')"
+            )
+        if not db.execute(
+            "SELECT 1 FROM meta WHERE key='coord_log_link_version' AND value='2'"
+        ).fetchone():
+            for rowid, workspace, text in db.execute(
+                "SELECT rowid, workspace, text FROM coord_log"
+            ).fetchall():
+                db.execute(
+                    "UPDATE coord_log SET task=?, kind=? WHERE rowid=?",
+                    (
+                        coord_tasks().match(
+                            text, workspace, truncated=len(text) >= 400
+                        ),
+                        _coord_log_kind(text),
+                        rowid,
+                    ),
+                )
+            db.execute(
+                "INSERT OR REPLACE INTO meta VALUES ('coord_log_link_version','2')"
+            )
+            db.commit()
         if (
             os.environ.get("TH_ROLE") == "worker"
             or os.environ.get("TH_SKIP_COORD_LOG") == "1"
@@ -611,9 +743,7 @@ def update(
                 if line_number % 500 == 0:
                     db.commit()
                 kind = _coord_log_kind(line)
-                matched = next(
-                    (value for name, value in known.items() if name in line), None
-                )
+                matched = coord_tasks().match(line, str(workspace))
                 digest = hashlib.sha256((str(path) + "\0" + line).encode()).hexdigest()
                 db.execute(
                     "INSERT OR IGNORE INTO coord_log VALUES (?,?,?,?,?,?)",

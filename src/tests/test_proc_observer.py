@@ -360,7 +360,7 @@ def test_coord_log_incremental_and_why(tmp_path: Path, monkeypatch: pytest.Monke
     workspace = tmp_path / "workspace"
     journal = workspace / ".claude"
     journal.mkdir(parents=True)
-    task = tmp_path / "example-task"
+    task = tmp_path / "example_task"
     task.mkdir()
     (task / "task.md").write_text("# Example\n")
     watch = tmp_path / "watch"
@@ -374,7 +374,7 @@ def test_coord_log_incremental_and_why(tmp_path: Path, monkeypatch: pytest.Monke
     (task / "FAILED").write_text("quota exceeded")
     stamp = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
     (journal / "work_log.md").write_text(
-        f"{stamp} | 결정 | example-task | retry later\n"
+        f"{stamp} | 결정 | example_task | retry later\n"
     )
     state_index.update()
     state_index.update()

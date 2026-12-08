@@ -518,3 +518,189 @@ def test_crosscheck_counterexample_preserved(env: Path, tmp_path: Path):
     assert rows(env, "SELECT verdict,counterexample FROM adoptions") == [
         ("PASS", "기존 반례")
     ]
+
+
+def test_coord_task_matching():
+    lookup = state_index._CoordTasks(
+        [
+            ("/a/job_123456", "/a"),
+            ("/a/path with spaces_1", "/a"),
+            ("/a/.th_adopt/terra", "/a"),
+            ("/a/.th_adopt/agy", "/a"),
+            ("/b/job_123456", "/b"),
+            ("/a/duplicate_1", "/a"),
+            ("/c/duplicate_1", "/a"),
+            ("/a/short", "/a"),
+        ]
+    )
+    assert lookup.match("model=gpt-6.1-terra worker=agy", "/a") is None
+    assert (
+        lookup.match("task=/a/path with spaces_1 | 내용", "/a")
+        == "/a/path with spaces_1"
+    )
+    assert lookup.match("job_123456", "/a") == "/a/job_123456"
+    assert lookup.match("job_123456", "/b") == "/b/job_123456"
+    assert lookup.match("job_123456", "/c") is None
+    assert lookup.match("duplicate_1", "/a") is None
+    assert lookup.match("xjob_123456", "/a") is None
+    assert lookup.match("short", "/a") is None
+    assert lookup.match("terra", "/a") is None
+    assert lookup.match("task=/a/.th_adopt/terra", "/a") == "/a/.th_adopt/terra"
+    assert (
+        lookup.match("task=/a/job_123456 task.md=/b/job_123456/task.md", "/a")
+        == "/a/job_123456"
+    )
+    assert lookup.match("job_123456", "/a", truncated=True) is None
+
+
+@pytest.mark.parametrize(
+    ("field", "kind"),
+    [
+        ("완료확인·결정", "결정"),
+        ("판단·결정", "결정"),
+        ("원인·결정", "결정"),
+        ("질문·결정", "결정"),
+        ("완료확인", "완료"),
+        ("승인·시작", "지시"),
+        ("진단·실패", "실패"),
+        ("판정", "결정"),
+    ],
+)
+def test_coord_compound_kind(field: str, kind: str):
+    assert state_index._coord_log_kind("2026-01-01 | " + field) == kind
+
+
+def test_coord_link_migration_atomic(env: Path, monkeypatch: pytest.MonkeyPatch):
+    state_index.update([])
+    with sqlite3.connect(env / "th.db") as db:
+        db.execute("DELETE FROM meta WHERE key='coord_log_link_version'")
+        db.execute(
+            "INSERT INTO tasks VALUES ('/a/task_12345','/a',NULL,NULL,NULL,NULL,NULL,NULL)"
+        )
+        db.execute(
+            "INSERT INTO coord_log VALUES ('/a','now','기타','/wrong','2026 | 판단·결정 | task_12345','migration')"
+        )
+        db.execute(
+            "INSERT INTO coord_log VALUES ('/a','now','기타','/wrong','2026 | 판단·결정 | task_12345','migration2')"
+        )
+    original = state_index._CoordTasks.match
+    calls = 0
+
+    def fail(*args: Any, **kwargs: Any) -> str | None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("migration failure")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(state_index._CoordTasks, "match", fail)
+    with pytest.raises(RuntimeError):
+        state_index.update([])
+    assert rows(env, "SELECT task,kind FROM coord_log WHERE line_hash='migration'") == [
+        ("/wrong", "기타")
+    ]
+    assert rows(
+        env, "SELECT task,kind FROM coord_log WHERE line_hash='migration2'"
+    ) == [("/wrong", "기타")]
+    assert rows(env, "SELECT value FROM meta WHERE key='coord_log_link_version'") == []
+    monkeypatch.setattr(state_index._CoordTasks, "match", original)
+    state_index.update([])
+    assert rows(env, "SELECT task,kind FROM coord_log WHERE line_hash='migration'") == [
+        ("/a/task_12345", "결정")
+    ]
+    with sqlite3.connect(env / "th.db") as db:
+        db.execute("UPDATE coord_log SET task=NULL WHERE line_hash='migration'")
+    state_index.update([])
+    assert rows(env, "SELECT task FROM coord_log WHERE line_hash='migration'") == [
+        (None,)
+    ]
+
+
+def test_unresolved_coord_log_evidence():
+    from team_harness import state_recall
+
+    with sqlite3.connect(":memory:") as db:
+        db.executescript(state_index.SCHEMA)
+        db.execute(
+            "INSERT INTO tasks VALUES ('task',NULL,NULL,NULL,NULL,'failed',NULL,NULL)"
+        )
+        db.execute(
+            "INSERT INTO failures VALUES ('task',1,'2026-01-01','failure','detail','test')"
+        )
+        for idx, marker in enumerate(
+            ("FAIL", "보류", "미해결", "기각", "재시도", "retry")
+        ):
+            db.execute(
+                "INSERT INTO coord_log VALUES ('owner','2026-01-02','결정','task',?,?)",
+                (marker, str(idx)),
+            )
+        assert state_recall.unresolved_failure(db, "task", "", "")
+        db.execute(
+            "INSERT INTO coord_log VALUES ('owner','2026-01-03','완료','task','완료','ok')"
+        )
+        assert not state_recall.unresolved_failure(db, "task", "", "")
+
+
+def test_coord_task_names_use_main_checkout(tmp_path: Path):
+    main = tmp_path / "main"
+    worktree = tmp_path / "worktree"
+    gitdir = main / ".git" / "worktrees" / "worktree"
+    gitdir.mkdir(parents=True)
+    worktree.mkdir()
+    (worktree / ".git").write_text(f"gitdir: {gitdir}\n")
+    (gitdir / "commondir").write_text("../..\n")
+    task = str(tmp_path / "task_12345")
+    lookup = state_index._CoordTasks([(task, str(worktree))])
+    assert lookup.match("task_12345", str(main)) == task
+
+
+def test_coord_registered_old_tasks_and_migration(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.delenv("TH_ROLE", raising=False)
+    monkeypatch.delenv("TH_SKIP_COORD_LOG", raising=False)
+    workspace = tmp_path / "workspace"
+    (workspace / ".claude").mkdir(parents=True)
+    monkeypatch.setattr(state_index.loss_report, "owners", lambda wd: {workspace})
+    old = tmp_path / "old_task_123"
+    adopt = old / ".th_adopt" / "terra"
+    duplicate = tmp_path / "other" / old.name
+    unknown = tmp_path / "unknown_task_123"
+    missing = tmp_path / "missing_task_123"
+    for task in (old, adopt, duplicate, unknown):
+        task.mkdir(parents=True)
+        (task / "task.md").touch()
+        os.utime(task / "task.md", (1, 1))
+    for task in (old, adopt, duplicate):
+        (task / ".th_owner").write_text(str(workspace))
+    (env / "tasks.txt").write_text(
+        "\n".join(map(str, (old, adopt, duplicate, unknown, missing)))
+    )
+    log = workspace / ".claude" / "work_log.md"
+    log.write_text(
+        "\n".join(
+            f"2099-01-01 00:00:0{i} | 실패 | {text}"
+            for i, text in enumerate(
+                (str(old), str(adopt), old.name, unknown.name, str(missing))
+            )
+        )
+        + "\n"
+    )
+    state_index.update([])
+    expected = [(str(old),), (str(adopt),), (None,), (None,), (str(missing),)]
+    assert rows(env, "SELECT task FROM coord_log ORDER BY rowid") == expected
+    assert rows(env, "SELECT task FROM tasks") == []
+    with sqlite3.connect(env / "th.db") as db:
+        db.execute("UPDATE coord_log SET task=NULL")
+        db.execute("UPDATE meta SET value='1' WHERE key='coord_log_link_version'")
+    state_index.update([])
+    assert rows(env, "SELECT task FROM coord_log ORDER BY rowid") == expected
+    (duplicate / ".th_owner").write_text(str(tmp_path / "other_owner"))
+    with sqlite3.connect(env / "th.db") as db:
+        db.execute("UPDATE meta SET value='1' WHERE key='coord_log_link_version'")
+    state_index.update([])
+    assert rows(env, "SELECT task FROM coord_log ORDER BY rowid")[2] == (str(old),)
+    monkeypatch.setattr(
+        state_index, "_CoordTasks", lambda *args: pytest.fail("unneeded preparation")
+    )
+    state_index.update([])
