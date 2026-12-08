@@ -168,3 +168,4 @@
 - 알려진 한계: 셸 직접 실행의 PATH shim은 출력 사본을 job.log에 남기지 않는다.
 
 | K66 | WARN 등 PASS가 아닌 검수에 VERIFIED 표지 및 관찰 종료 PASS 오보고 | 수정 전후 격리 재현 | PASS만 VERIFIED, FAIL은 VERIFY_FAILED, 그 외 VERIFY_NONE; 관찰 종료는 기존 판정 우선 (TH-D69) |
+| K85 | R1·R7 재시작 시 현재 작업의 이전 판정 표시 | 같은 작업·검증자의 연속된 동일 판정을 30분 이내에 합쳐 표시 | DB 변경 없이 조회, 검증자 지시서·증거 제외 |

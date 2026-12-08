@@ -418,7 +418,7 @@ def topic_history(
         current_tree = tree(task) if task else ""
         if current_tree == owner:
             current_tree = ""
-        if current_tree and not topics:
+        if (current_tree or task) and not topics:
             topics.append("")
         if include_recent and not topics:
             eligible = [
@@ -489,13 +489,35 @@ def topic_history(
                     + (f" · {stamp}" if stamp else "")
                 )
             adoption_rows = []
-            for path, _, _ in related:
-                adoption_rows.extend(
-                    db.execute(
-                        "SELECT verdict,counterexample,at FROM adoptions WHERE folder=? ORDER BY at DESC LIMIT 2",
-                        (str(Path(path) / ".th_adopt"),),
-                    ).fetchall()
-                )
+            adoption_paths = {path for path, _, _ in related}
+            if task:
+                # Only expose the current task's verdict in its owner's workspace.
+                task_path = str(Path(task).resolve())
+                if any(
+                    str(Path(path).resolve()) == task_path
+                    and row_owner
+                    and canonical(str(row_owner)) == owner
+                    for path, row_owner, *_ in rows
+                ):
+                    adoption_paths.add(task_path)
+            for path in adoption_paths:
+                previous = None
+                for verifier, verdict, counterexample, at, seconds in db.execute(
+                    """SELECT verifier,verdict,counterexample,at,unixepoch(at)
+                       FROM adoptions WHERE folder=? ORDER BY at DESC""",
+                    (str(Path(path) / ".th_adopt"),),
+                ):
+                    current = (verifier, verdict, counterexample, seconds)
+                    duplicate = (
+                        previous is not None
+                        and current[:3] == previous[:3]
+                        and seconds is not None
+                        and previous[3] is not None
+                        and 0 <= previous[3] - seconds <= 1800
+                    )
+                    previous = current
+                    if not duplicate:
+                        adoption_rows.append((verdict, counterexample, at))
             for verdict, counterexample, at in sorted(
                 adoption_rows, key=lambda row: str(row[2] or ""), reverse=True
             )[:2]:

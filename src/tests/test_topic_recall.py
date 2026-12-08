@@ -97,6 +97,21 @@ def test_prompt_and_adopt_output(
             "INSERT INTO adoptions VALUES (?,?,?,?,?,?)",
             (str(old / ".th_adopt"), "v", "", "FAIL", "counterexample", "1"),
         )
+        db.execute(
+            "INSERT INTO tasks(task,owner,task_key,state,updated_at) VALUES (?,?,?,?,?)",
+            (str(task), str(owner), task.name, "done", "2"),
+        )
+        db.execute(
+            "INSERT INTO adoptions VALUES (?,?,?,?,?,?)",
+            (
+                str(task / ".th_adopt"),
+                "v",
+                "",
+                "FAIL",
+                "own-example",
+                "2026-12-08T01:00:00Z",
+            ),
+        )
     monkeypatch.setenv("TH_WATCH_DIR", str(watch))
     monkeypatch.setenv("TH_WORKSPACE", str(owner))
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -120,6 +135,11 @@ def test_prompt_and_adopt_output(
     assert "counterexample" not in call(
         '{"prompt":"K78"}', dict(env, TH_AUTO_RECALL="0")
     )
+    from team_harness.state_recall import launch_recall
+
+    restart = launch_recall(str(task), task.name)
+    assert "own-example" in restart
+    assert "작업: k78d_new" not in restart
     real_run = subprocess.run
 
     def fake_run(cmd: list[str], **kwargs: Any) -> Any:
@@ -134,7 +154,10 @@ def test_prompt_and_adopt_output(
         folder=str(task), claim="K78", source=[str(source)], two=False, worker="codex"
     )
     assert crosscheck.adopt(args) == 0
-    assert "counterexample" in capsys.readouterr().err
+    stderr = capsys.readouterr().err
+    assert "counterexample" in stderr and "own-example" in stderr
+    assert "own-example" not in (task / ".th_adopt/terra/task.md").read_text()
+    assert "own-example" not in (task / ".th_adopt/crosscheck.json").read_text()
     assert "counterexample" not in (task / ".th_adopt/terra/task.md").read_text()
     assert "counterexample" not in (task / ".th_adopt/crosscheck.json").read_text()
 
@@ -287,3 +310,49 @@ def test_topic_history_formats_invalid_adoption(tmp_path: Path) -> None:
     assert "채택: 무효(판정문 형식) · 반례: 판정문 형식 무효" in topic_history(
         db, str(tmp_path), "K78"
     )
+
+
+def test_own_verdicts_and_consecutive_duplicates(tmp_path: Path) -> None:
+    db = sqlite3.connect(":memory:")
+    db.executescript("""CREATE TABLE tasks(task,owner,task_key,state,updated_at,first_seen);
+    CREATE TABLE attempts(task,started_at);
+    CREATE TABLE adoptions(folder,verifier,claim,verdict,counterexample,at);
+    CREATE TABLE coord_log(workspace,at,kind,task,text,line_hash);""")
+    task = tmp_path / "k85_current"
+    other = tmp_path / "k85_other"
+    for path in (task, other):
+        db.execute(
+            "INSERT INTO tasks VALUES (?,?,?,?,?,?)",
+            (str(path), str(tmp_path), path.name, "done", "", ""),
+        )
+
+    def add(path: Path, verdict: str, at: str) -> None:
+        db.execute(
+            "INSERT INTO adoptions VALUES (?,?,?,?,?,?)",
+            (
+                str(path / ".th_adopt"),
+                "v",
+                "",
+                verdict,
+                "counter",
+                f"2026-12-08T{at}:00Z",
+            ),
+        )
+
+    for at in ("10:35", "10:37", "10:38"):
+        add(task, "FAIL", at)
+    lines = topic_history(db, str(tmp_path), "이어서", str(task))
+    assert sum("채택: FAIL" in line for line in lines) == 1
+    assert not any("작업: k85_current" in line for line in lines)
+    add(task, "PASS", "10:39")
+    add(task, "FAIL", "10:40")
+    add(other, "FAIL", "10:41")
+    lines = topic_history(db, str(tmp_path), "K85", str(task))
+    assert sum("채택: FAIL" in line for line in lines) == 2
+    db.execute("DELETE FROM adoptions WHERE folder=?", (str(other / ".th_adopt"),))
+    lines = topic_history(db, str(tmp_path), "K85", str(task))
+    assert [
+        "FAIL" if "FAIL" in line else "PASS"
+        for line in lines
+        if line.startswith("채택:")
+    ] == ["FAIL", "PASS"]
