@@ -7,6 +7,9 @@ import sys
 import pytest
 
 from team_harness.doc_triggers import events
+from team_harness.doc_triggers import gate
+from team_harness.doc_triggers import long_job
+from team_harness.doc_triggers import note_reads
 from team_harness.doc_triggers import parse_map
 from team_harness.doc_triggers import reminders
 from team_harness.doc_triggers import session_start
@@ -139,3 +142,133 @@ def test_fallback_worker_and_experiment(
         check=True,
     )
     assert "policy.md" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("th-job-start.sh out -- bash jobs/run_a.sh", True),
+        ("bash /opt/th/scripts/th-job-start.sh out -- bash runner.sh", True),
+        ("cd x && nohup python3 server.py > log 2>&1 &", True),
+        ("setsid bash anything.sh &", True),
+        ("bash -c 'th-job-start.sh out -- bash a.sh'", True),
+        ("bash resume.sh", True),
+        ("bash resume.sh status", False),
+        ("venv/bin/python experiments/plot.py | cut -c1-600", False),
+        ("(xdg-open a.jpg >/dev/null 2>&1 &)", False),
+        ("grep -n th-job-start.sh AGENTS.md", False),
+        ("cat > a.sh <<'E'\nth-job-start.sh out -- bash a.sh\nE", False),
+        ("make test 2>&1 | tail -n 3", False),
+    ],
+)
+def test_long_job(tmp_path: Path, command: str, expected: bool) -> None:
+    (tmp_path / "resume.sh").write_text("th-job-start.sh out -- bash work.sh\n")
+    assert long_job(command, tmp_path) is expected
+
+
+def test_background_tool_call(tmp_path: Path) -> None:
+    assert long_job("python3 work.py", tmp_path, background=True)
+    assert not long_job("th-inbox-wait.sh", tmp_path, background=True)
+    assert not long_job(
+        "until [ -e DONE ]; do sleep 3; done", tmp_path, background=True
+    )
+
+
+def new_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
+    monkeypatch.delenv("TH_ROLE", raising=False)
+    monkeypatch.delenv("TH_DOC_GATE", raising=False)
+    root = tmp_path / "new"
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude/current_status.md").write_text("goal")
+    (root / "AGENTS.md").write_text("rules without a map")
+    return root
+
+
+JOB = "th-job-start.sh out -- bash run_a.sh"
+
+
+def test_project_without_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = new_project(tmp_path, monkeypatch)
+    notices = reminders(root, "실험", "s")
+    assert "문서 지도" in notices[0]
+    assert [n.split(": ")[1].split(" ")[0] for n in notices[1:]] == [
+        ".claude/current_status.md",
+        "AGENTS.md",
+    ]
+    (root / "sub").mkdir()
+    refusal = gate(root / "sub", JOB, "s", agent="agy")
+    assert refusal and "current_status.md" in refusal and "AGENTS.md" in refusal
+    codex = gate(root, JOB, "s", agent="codex")
+    assert codex and "AGENTS.md  (" not in codex
+    note_reads(root, "cat .claude/current_status.md", "s")
+    assert gate(root, JOB, "s", agent="codex") is None
+    assert gate(root, JOB, "other", agent="codex")
+    session_start(str(root), {"source": "compact", "session_id": "s"})
+    assert gate(root, JOB, "s", agent="codex")
+    monkeypatch.setenv("TH_ROLE", "worker")
+    assert gate(root, JOB, "s") is None
+
+
+def test_no_documents_never_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = new_project(tmp_path, monkeypatch)
+    (root / "AGENTS.md").unlink()
+    (root / ".claude/current_status.md").unlink()
+    assert gate(root, JOB, "s") is None
+    assert not reminders(root, "실험", "s")
+    (root / ".git").mkdir()
+    assert "문서 지도" in reminders(root, "실험", "s")[0]
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex", "agy"])
+def test_hook_refuses_until_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    root = new_project(tmp_path, monkeypatch)
+    env = dict(os.environ, TH_HARNESS_SRC=str(ROOT / "src"))
+
+    def hook(command: str) -> str:
+        payload = (
+            {
+                "hookEventName": "PreToolUse",
+                "toolCall": {
+                    "name": "run_command",
+                    "id": "t",
+                    "args": {"CommandLine": command},
+                },
+                "conversationId": "s",
+                "cwd": str(root),
+            }
+            if agent == "agy"
+            else {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": command},
+                "cwd": str(root),
+                "session_id": "s",
+            }
+        )
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/hooks/th-exec-pipeline.py"),
+                *([] if agent == "claude" else [f"--{agent}"]),
+            ],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            env=env,
+            check=True,
+        ).stdout
+
+    output = json.loads(hook(JOB))
+    decision = output.get("decision") or output["hookSpecificOutput"].get(
+        "permissionDecision"
+    )
+    assert decision == "deny"
+    hook("cat .claude/current_status.md AGENTS.md")
+    again = hook(JOB)
+    assert "deny" not in again and "먼저 읽을 문서" not in again

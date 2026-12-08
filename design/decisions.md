@@ -989,6 +989,10 @@ run/repl 도구, protocol 역할 실행기와 SDK에서 공통으로 사용하�
 
 프로젝트 `AGENTS.md`(없으면 `CLAUDE.md`) 문서 지도에 트리거를 기록한다. 코디네이터가 지시서를 작성하거나 실행하고, push·merge·실험·지정 경로 수정·protocol 실행을 할 때 관련 문서를 세션당 한 번 알린다. 세션 시작에는 지도만 출력하고 압축 후에는 알림 기록을 초기화한다. 문서 누락을 줄이면서 매 세션에 모든 문서 본문을 읽는 비용을 피한다. 읽기 기록이 있으면 변경되지 않은 문서는 생략하며 오류는 작업을 차단하지 않는다.
 
+2026-12-08 사용자 지시로 보완: 문서 지도에 `실험` 문서가 없으면 `.claude/current_status.md`와 `AGENTS.md`/`CLAUDE.md`를 기본으로 쓰고, 지도 자체가 없으면 경고한다. `th-job-start`·`nohup`·`setsid`·`&`·백그라운드 도구 호출은 스크립트 이름과 무관하게 긴 작업으로 보고, 이 세션에서 해당 문서를 열지 않았으면 전역 hook이 시작을 거부하며 읽을 명령을 알려 준다. 한 번 열면 압축 전까지 다시 막지 않는다. CLI가 스스로 읽는 규칙 문서(Claude는 `CLAUDE.md`, Codex는 `AGENTS.md`)는 읽은 것으로 본다. `th-job-start.sh` 안에서는 막지 않는다. 이미 돌고 있는 작업이 다음 단계를 시작하다 거부되기 때문이다. 앞에서 도는 실험 명령은 알리기만 한다(`python experiments/plot.py` 같은 짧은 분석이 robot3 하루 기록에서 15건). 끄기: `TH_DOC_GATE=0`.
+
+알려진 한계: 문서를 열었는지만 보고 이해·준수는 보지 않는다. 앞에서 오래 도는 학습은 거부하지 않는다. 변수로만 된 실행 파일(`$RUN`)은 알아보지 못한다.
+
 판정과 상태는 `src/team_harness/doc_triggers.py`, 실행 전 연결은 `scripts/hooks/th-exec-pipeline.py`, 세션 시작은 `scripts/journal-hook.sh`, 전역 훅 설치는 `src/team_harness/deployment.py`에 둔다. 워커는 지시서에 지정된 문서를 따르므로 제외한다.
 
 ### 적용 경로:

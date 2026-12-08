@@ -46,7 +46,7 @@
 | K62 | R13 지시서 외부 경로 점검에서 git HEAD를 head 읽기 명령으로 오인하지 않음 | **구현·검증 중** | `src/team_harness/brief_check.py` |
 | K61 | R12 색인 쓰기 트랜잭션 분할, 잘못된 작업공간 경로 무시, 관찰 처리별 pre 사건 색인 | **구현·검증 중** | `src/team_harness/state_index.py`, `src/team_harness/observation_events.py`, `src/team_harness/exec_pipeline.py` |
 | K60 | R12 색인 잠금 중 기존 DB 읽기 전용 조회 | **구현·검증 중** | `src/team_harness/state_recall.py` |
-| K59 | R17 문서 지도 기반 알림 | **구현·검증 중** | `src/team_harness/doc_triggers.py` |
+| K59 | R17 문서 지도 기반 알림, 지도 없는 프로젝트의 기본 문서, 안 읽은 긴 작업 시작 거부 | **구현(독립 검증 생략: 12-08 사용자 지시)** | `src/team_harness/doc_triggers.py` |
 | R11 | 손실 리포트: 디렉터리 아닌 owner 정규화, 루트별 실패 격리, report.last 기록 | **main 반영** | 376283a |
 | R8 | `th-stop.sh` + `STOPPED_BY_USER` 표식, watchd 자동 재시도·계속·롤오버·자동 검증 차단, 수동 th-launch 시 해제, 부모 정지 시 하위 검증 워커 정지 | **main 반영** | `scripts/th-stop.sh`, `src/team_harness/task_stop.py` |
 | R9 | 쿼터 잠금 `expires=`(메시지 시각+5분, 기본 12h, 용량 15분), 자정 넘김 다음 날 보정, 기존 잠금 작성+12h | **main 반영** | `src/team_harness/quota_lock.py` |

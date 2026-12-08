@@ -16,7 +16,7 @@ sys.path.insert(
     0,
     os.environ.get("TH_HARNESS_SRC", str(Path(__file__).resolve().parents[2] / "src")),
 )
-from team_harness.doc_triggers import events, reminders
+from team_harness.doc_triggers import events, gate, note_reads, reminders
 from team_harness.exec_map import classify
 from team_harness.exec_map import split_background
 from team_harness.exec_pipeline import ExecEvent
@@ -61,6 +61,21 @@ def emit_notices(notices, agy=False):
             )
 
 
+def deny(reason, agy=False):
+    output = (
+        {"decision": "deny", "reason": reason}
+        if agy
+        else {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }
+    )
+    print(json.dumps(output, ensure_ascii=False))
+
+
 def main(payload, codex=False, agy=False):
     from team_harness.proc_observer import has_ancestor_command
 
@@ -84,7 +99,22 @@ def main(payload, codex=False, agy=False):
         inputs = payload.get("tool_input", {})
         command = inputs.get("command", "")
         path = inputs.get("file_path") if tool in ("Write", "Edit") else None
-        triggered = events(command, path)
+        cwd = payload.get("cwd") or os.getcwd()
+        session = str(payload.get("session_id", ""))
+        background = bool(inputs.get("run_in_background"))
+        if tool == "Bash":
+            refusal = gate(
+                cwd,
+                command,
+                session,
+                agent="agy" if agy else "codex" if codex else "claude",
+                background=background,
+            )
+            if refusal:
+                deny(refusal, agy)
+                return
+            note_reads(cwd, command, session)
+        triggered = events(command, path, cwd, background=background)
         if (
             path
             and Path(path).name == "task.md"
