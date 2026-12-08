@@ -83,5 +83,5 @@ while (( $(date +%s) < deadline )); do
   check_inbox && exit 0
   sleep "$poll_sec"
 done
-check_inbox && exit 0
+th_python "$script_dir/th-inbox-read.py" "$owner" 1 wait-timeout && exit 0
 echo '[th-inbox-wait] 대기 시간 만료(사건 없음) — 다시 백그라운드로 실행할 것'

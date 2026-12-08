@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+from team_harness.inbox_events import is_informational_inbox_line
 from team_harness.session_route import th_session_key, valid_route_key
 
 owner, ack, mode = sys.argv[1:]
@@ -59,8 +60,13 @@ with lock.open('a') as lock_file:
         if route == '*' or (session and route == session):
             result.append(line)
         pos += len(line)
+    informational = bool(result) and all(is_informational_inbox_line(line) for line in result)
+    if mode == 'wait' and informational and os.environ.get('TH_INBOX_WAKE_ALL') != '1':
+        sys.exit(1)
     if result:
-        if mode == 'wait':
+        if mode == 'wait-timeout' and informational and os.environ.get('TH_INBOX_WAKE_ALL') != '1':
+            print('[th-inbox-wait] 대기 시간 만료(사건 없음) — 다시 백그라운드로 실행할 것', flush=True)
+        if mode in ('wait', 'wait-timeout'):
             header = f'[th-inbox-wait] 새 사건 {len(result)}건 — 처리 후 이 명령을 다시 백그라운드로 실행할 것\n'
             sys.stdout.buffer.write(header.encode())
         sys.stdout.buffer.write(b''.join(result))
