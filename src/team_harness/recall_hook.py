@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
@@ -22,6 +23,17 @@ def main() -> None:
     if os.environ.get("TH_AUTO_RECALL") == "0":
         if sys.argv[1] == "events":
             print(sys.stdin.read(), end="")
+        return
+    if sys.argv[1] == "prompt":
+        try:
+            payload = json.load(sys.stdin)
+            prompt = payload.get("prompt", "")
+            if isinstance(prompt, str):
+                lines = state_recall.topic_recall(sys.argv[2], prompt)
+                if lines:
+                    print("\n".join(lines))
+        except (ValueError, AttributeError, OSError):
+            pass
         return
     if sys.argv[1] == "launch":
         try:

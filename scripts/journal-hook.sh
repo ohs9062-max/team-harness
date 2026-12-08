@@ -23,6 +23,8 @@ if [[ ${1:-} != prompt ]]; then
 fi
 
 if [[ ${1:-} == prompt ]]; then
+  prompt_payload=$(cat)
+  printf '%s' "$prompt_payload" | timeout 1s "$script_dir/th-env.sh" -m team_harness.recall_hook prompt "$workspace" 2>/dev/null || true
   th_python "$script_dir/../src/team_harness/policy_notice.py" "$workspace" || true
   offset_file="$workspace/.claude/.inbox_offset"
   mkdir -p "$(dirname "$offset_file")"

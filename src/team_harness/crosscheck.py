@@ -565,6 +565,14 @@ def adopt(args: argparse.Namespace) -> int:
     )
 
     workspace = crosscheck_owner(task)
+    try:
+        from team_harness.state_recall import topic_recall
+
+        recalled = topic_recall(workspace, f"{claim} {task.name}", str(task))
+        if recalled:
+            print("\n".join(recalled), file=sys.stderr)
+    except Exception:
+        pass
 
     def launch(name: str) -> None:
         env = os.environ.copy()

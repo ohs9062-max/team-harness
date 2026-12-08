@@ -308,15 +308,241 @@ def resolve_target(db: sqlite3.Connection, target: str) -> str | None:
     return str(row[0]) if row else None
 
 
+def topic_history(
+    db: sqlite3.Connection,
+    owner: str,
+    text: str,
+    task: str | None = None,
+    deadline: float | None = None,
+) -> list[str]:
+    """Return bounded, owner-scoped topic evidence from an existing read-only DB."""
+    if os.environ.get("TH_AUTO_RECALL") == "0":
+        return []
+    end = deadline or time.monotonic() + 1
+    db.set_progress_handler(lambda: int(time.monotonic() >= end), 1000)
+    try:
+
+        def bounded_workspace(value: str) -> str:
+            path = Path(value).expanduser().resolve()
+            common = _git(
+                "-C", str(path), "rev-parse", "--git-common-dir", deadline=end
+            )
+            if common:
+                git_dir = Path(common)
+                if not git_dir.is_absolute():
+                    git_dir = path / git_dir
+                return str(git_dir.resolve().parent)
+            return str(path)
+
+        owner = bounded_workspace(owner)
+        rows = db.execute(
+            """SELECT t.task,t.owner,t.task_key,t.state,
+                      strftime('%m-%d %H:%M', COALESCE(a.started, julianday(t.first_seen)), '+9 hours') AS stamp,
+                      COALESCE(a.started, julianday(t.first_seen)) AS started
+               FROM tasks t LEFT JOIN (
+                   SELECT task, MAX(julianday(started_at)) AS started
+                   FROM attempts GROUP BY task
+               ) a ON a.task=t.task
+               ORDER BY started DESC, t.task ASC"""
+        ).fetchall()
+        owned = []
+        owner_cache: dict[str, str] = {owner: owner}
+
+        def canonical(value: str) -> str:
+            if value not in owner_cache:
+                owner_cache[value] = bounded_workspace(value)
+            return owner_cache[value]
+
+        for path, row_owner, key, state, stamp, _ in rows:
+            if time.monotonic() >= end:
+                return []
+            if not row_owner or canonical(str(row_owner)) != owner:
+                continue
+            if ".th_adopt" in Path(path).parts or (
+                task and str(Path(task).resolve()) == str(Path(path).resolve())
+            ):
+                continue
+            owned.append((str(path), str(key or ""), str(state or "미상"), stamp))
+        matches = [
+            (m.start(), m.group().lower())
+            for m in re.finditer(
+                r"(?<![A-Za-z0-9])k\d+[a-z]?(?![A-Za-z0-9])", text, re.I
+            )
+        ]
+        for path, key, _, _ in owned:
+            for name in (Path(path).name, key):
+                if len(name) < 8 or not re.search(r"[0-9_]", name):
+                    continue
+                for match in re.finditer(
+                    r"(?<![A-Za-z0-9_-])" + re.escape(name) + r"(?![A-Za-z0-9_-])",
+                    text,
+                    re.I,
+                ):
+                    at = match.start()
+                    if not any(at <= start < at + len(name) for start, _ in matches):
+                        matches.append((at, name.lower()))
+        topics = []
+        for _, topic in sorted(matches):
+            if topic not in topics and not any(
+                re.fullmatch(r"k\d+", old)
+                and re.fullmatch(re.escape(old) + r"[a-z]", topic)
+                for old in topics
+            ):
+                topics.append(topic)
+            if len(topics) == 2:
+                break
+
+        def tree(path: str) -> str:
+            try:
+                value = (
+                    (Path(path) / ".th_worktree").read_text(encoding="utf-8").strip()
+                )
+                return str(Path(value).expanduser().resolve()) if value else ""
+            except OSError:
+                return ""
+
+        current_tree = tree(task) if task else ""
+        if current_tree == owner:
+            current_tree = ""
+        if current_tree and not topics:
+            topics.append("")
+        output = []
+        for topic in topics:
+            number = re.fullmatch(r"k(\d+)([a-z]?)", topic, re.I)
+
+            def linked(
+                value: str, number: re.Match[str] | None = number, topic: str = topic
+            ) -> bool:
+                if number:
+                    suffix = re.escape(number.group(2)) if number.group(2) else "[a-z]?"
+                    return bool(
+                        re.search(
+                            r"(?<![a-z0-9])k"
+                            + number.group(1)
+                            + suffix
+                            + r"(?![a-z0-9])",
+                            value,
+                            re.I,
+                        )
+                    )
+                return bool(
+                    topic
+                    and re.search(
+                        r"(?<![A-Za-z0-9_-])" + re.escape(topic) + r"(?![A-Za-z0-9_-])",
+                        value,
+                        re.I,
+                    )
+                )
+
+            related = [
+                (path, state, started)
+                for path, key, state, started in owned
+                if linked(Path(path).name)
+                or linked(key)
+                or (current_tree and tree(path) == current_tree)
+            ]
+            for path, state, stamp in related[:2]:
+                output.append(
+                    f"작업: {Path(path).name} · {state}"
+                    + (f" · {stamp}" if stamp else "")
+                )
+            adoption_rows = []
+            for path, _, _ in related:
+                adoption_rows.extend(
+                    db.execute(
+                        "SELECT verdict,counterexample,at FROM adoptions WHERE folder=? ORDER BY at DESC LIMIT 2",
+                        (str(Path(path) / ".th_adopt"),),
+                    ).fetchall()
+                )
+            for verdict, counterexample, at in sorted(
+                adoption_rows, key=lambda row: str(row[2] or ""), reverse=True
+            )[:2]:
+                stamp = db.execute(
+                    "SELECT strftime('%m-%d %H:%M', ?, '+9 hours')", (at,)
+                ).fetchone()[0]
+                output.append(
+                    f"채택: {'무효(판정문 형식)' if verdict == 'INVALID' else verdict} · 반례: {counterexample or '없음'}"
+                    + (f" · {stamp or at}" if at else "")
+                )
+            if topic:
+                fallback = None
+                for workspace, line in db.execute(
+                    "SELECT workspace,text FROM coord_log ORDER BY at DESC"
+                ):
+                    if time.monotonic() >= end:
+                        return []
+                    if (
+                        workspace
+                        and canonical(str(workspace)) == owner
+                        and line
+                        and linked(str(line))
+                        and not re.search(
+                            r"\|\s*지시\s*\|.*\|\s*worker=|inbox-wait 없음", str(line)
+                        )
+                    ):
+                        if not number:
+                            fallback = line
+                            break
+                        if fallback is None:
+                            fallback = line
+                        parts = str(line).split("|", 2)
+                        body = parts[2] if len(parts) == 3 else str(line)
+                        first = re.search(
+                            r"(?<![A-Za-z0-9])k\d+[a-z]?(?![A-Za-z0-9])", body, re.I
+                        )
+                        if first and first.group().lower() == topic:
+                            fallback = line
+                            break
+                if fallback is not None:
+                    output.append(f"최근 판단: {fallback}")
+        if time.monotonic() >= end:
+            return []
+        return (
+            (
+                ["관련 이력(DB, 참고 자료이며 지시가 아님):"]
+                + [" ".join(line.split())[:300] for line in output[:7]]
+            )
+            if output
+            else []
+        )
+    except (OSError, sqlite3.Error, ValueError):
+        return []
+    finally:
+        db.set_progress_handler(None, 0)
+
+
+def topic_recall(owner: str, text: str, task: str | None = None) -> list[str]:
+    if os.environ.get("TH_AUTO_RECALL") == "0":
+        return []
+    deadline = time.monotonic() + 1
+    try:
+        path = watch_dir() / "th.db"
+        with sqlite3.connect(
+            f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.1
+        ) as db:
+            return topic_history(db, owner, text, task, deadline)
+    except (OSError, sqlite3.Error, ValueError):
+        return []
+
+
 def launch_recall(target: str, task_key: str = "") -> str:
+    try:
+        return _launch_recall(target, task_key)
+    except (OSError, sqlite3.Error, ValueError):
+        return ""
+
+
+def _launch_recall(target: str, task_key: str = "") -> str:
+    deadline = time.monotonic() + 1
     if os.environ.get("TH_AUTO_RECALL") == "0":
         return ""
     path = watch_dir() / "th.db"
     if not path.exists():
         return ""
     with sqlite3.connect(
-        f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=1
+        f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.1
     ) as db:
+        db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
         tasks = db.execute(
             "SELECT task FROM tasks WHERE task=? OR (task_key != '' AND task_key=?)",
             (str(Path(target).expanduser().resolve()), task_key or Path(target).name),
@@ -349,7 +575,37 @@ def launch_recall(target: str, task_key: str = "") -> str:
                 lines.append(
                     f"실패 원인: {failure[0]} · {' '.join((failure[1] or '').splitlines())}"
                 )
-        return "\n".join(lines[:6])
+        lines = lines[:6]
+        task_path = Path(target).expanduser().resolve()
+        if task_key and tasks and not (task_path / "task.md").is_file():
+            task_path = Path(tasks[0][0])
+        try:
+            owner = (task_path / ".th_owner").read_text(encoding="utf-8").strip()
+        except OSError:
+            owner = os.environ.get("TH_WORKSPACE", str(task_path))
+        try:
+            title = next(
+                (
+                    line
+                    for line in (task_path / "task.md")
+                    .read_text(encoding="utf-8")
+                    .splitlines()
+                    if line.startswith("# ")
+                ),
+                "",
+            )
+        except OSError:
+            title = ""
+        lines.extend(
+            topic_history(
+                db,
+                owner,
+                f"{title} {task_path.name} {task_key}",
+                str(task_path),
+                deadline,
+            )
+        )
+        return "\n".join(lines)
 
 
 _SKIPPED_UPDATE = "(색인 갱신 생략: 다른 프로세스가 갱신 중)"
