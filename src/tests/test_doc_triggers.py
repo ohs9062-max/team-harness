@@ -179,6 +179,7 @@ def new_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
     monkeypatch.delenv("TH_ROLE", raising=False)
     monkeypatch.delenv("TH_DOC_GATE", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
     root = tmp_path / "new"
     (root / ".claude").mkdir(parents=True)
     (root / ".claude/current_status.md").write_text("goal")
@@ -272,3 +273,46 @@ def test_hook_refuses_until_read(
     hook("cat .claude/current_status.md AGENTS.md")
     again = hook(JOB)
     assert "deny" not in again and "먼저 읽을 문서" not in again
+
+
+@pytest.mark.parametrize(
+    ("agent", "claude_md", "agents_md", "refused"),
+    [
+        ("claude", None, "rules", False),
+        ("claude", "rules", "rules", False),
+        ("claude", "other", "rules", True),
+        ("claude", "other\n@AGENTS.md\n", "rules", False),
+        ("claude", "read `AGENTS.md` first", "rules", True),
+        ("codex", "other", "rules", False),
+        ("codex", None, "x" * 32769, True),
+        ("agy", None, "rules", True),
+    ],
+)
+def test_only_rules_the_cli_loaded_count_as_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    agent: str,
+    claude_md: str | None,
+    agents_md: str,
+    refused: bool,
+) -> None:
+    root = new_project(tmp_path, monkeypatch)
+    (root / "AGENTS.md").write_text(agents_md)
+    if claude_md is not None:
+        (root / "CLAUDE.md").write_text(claude_md)
+    note_reads(root, "cat .claude/current_status.md", "s")
+    assert bool(gate(root, JOB, "s", agent=agent)) is refused
+    note_reads(root, "cat AGENTS.md", "s")
+    assert gate(root, JOB, "s", agent=agent) is None
+
+
+def test_codex_limit_follows_its_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = new_project(tmp_path, monkeypatch)
+    (root / "AGENTS.md").write_text("x" * 40000)
+    note_reads(root, "cat .claude/current_status.md", "s")
+    assert gate(root, JOB, "s", agent="codex")
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text("project_doc_max_bytes = 131072\n")
+    assert gate(root, JOB, "s", agent="codex") is None

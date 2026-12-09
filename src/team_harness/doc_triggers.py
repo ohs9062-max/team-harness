@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import sys
+import tomllib
 
 from team_harness.exec_map import classify
 
@@ -102,6 +103,37 @@ def documents(root: Path) -> tuple[list[tuple[str, str, list[str]]], bool]:
     # A scratch folder is no project, so it is not missing a map.
     project = any((root / name).exists() for name in (".git", *_RULES))
     return rows + default_docs(root), project and not rows
+
+
+def _codex_limit() -> int:
+    """Codex cuts project instructions after this many bytes."""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        value = tomllib.loads((home / "config.toml").read_text())
+        return int(value.get("project_doc_max_bytes", 32 * 1024))
+    except (OSError, ValueError, TypeError):
+        return 32 * 1024
+
+
+def _auto_loaded(root: Path, agent: str) -> str | None:
+    """Text of the rules the CLI itself puts into the context of a new session."""
+    try:
+        if agent == "claude":
+            # Claude reads AGENTS.md by itself only where there is no CLAUDE.md.
+            names = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
+            name = next((x for x in names if (root / x).is_file()), None)
+            if not name:
+                return None
+            text = (root / name).read_text()
+            if re.search(r"(?m)^\s*(?:[-*]\s+)?@(?:\./)?AGENTS\.md\s*$", text):
+                return (root / "AGENTS.md").read_text()
+            return text
+        if agent == "codex":
+            data = (root / "AGENTS.md").read_bytes()
+            return data.decode() if len(data) <= _codex_limit() else None
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def _state(session: str) -> Path:
@@ -313,14 +345,13 @@ def gate(
         opened = _noted(session)
         for key in _hook_reads(session):
             opened.add(str(json.loads(key)[0]))
-        # The CLI itself puts its own rules file into the context.
-        loaded = {"claude": "CLAUDE.md", "codex": "AGENTS.md"}.get(agent)
+        loaded = _auto_loaded(root, agent)
         unread = []
         for doc, description, triggers in rows:
             full = (root / doc).resolve()
             if _LONG not in triggers or not full.is_file() or str(full) in opened:
                 continue
-            if doc in _RULES and loaded and (root / loaded).is_file():
+            if doc in _RULES and loaded is not None and full.read_text() == loaded:
                 continue
             unread.append(f"- cat {shlex.quote(str(full))}  ({description})")
         if not unread:
