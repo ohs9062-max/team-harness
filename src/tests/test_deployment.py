@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -725,3 +726,26 @@ def test_task_worktrees_are_preserved_and_excluded_from_status(tmp_path: Path):
     )
     assert state["state"] == "current"
     assert state["drift"] == []
+
+
+def test_codex_trust_hash_leaves_out_empty_matcher():
+    """Codex hashes matcher-less groups (Stop) without a matcher key.
+
+    Checked against hashes Codex itself stored in ~/.codex/config.toml on
+    2026-12-09; with "matcher": "" Codex never trusted th-answer-check.py and
+    skipped it in every Codex session.
+    """
+    hooks = [{"type": "command", "command": "x", "async": False, "timeout": 600}]
+
+    def expected(identity):
+        encoded = json.dumps(
+            identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        return "sha256:" + hashlib.sha256(encoded.encode()).hexdigest()
+
+    assert dp._codex_trust_hash("stop", "", "x") == expected(
+        {"event_name": "stop", "hooks": hooks}
+    )
+    assert dp._codex_trust_hash("pre_tool_use", "^Bash$", "x") == expected(
+        {"event_name": "pre_tool_use", "matcher": "^Bash$", "hooks": hooks}
+    )

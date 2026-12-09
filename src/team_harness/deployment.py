@@ -212,13 +212,16 @@ INSTALLER_ASSETS = (
 
 
 def _codex_trust_hash(event: str, matcher: str, command: str) -> str:
-    identity = {
+    identity: dict = {
         "event_name": event,
-        "matcher": matcher,
         "hooks": [
             {"type": "command", "command": command, "async": False, "timeout": 600}
         ],
     }
+    # Codex leaves matcher out of the identity for groups without one (Stop);
+    # an empty string yields a hash Codex never trusts and the hook is skipped.
+    if matcher:
+        identity["matcher"] = matcher
     encoded = json.dumps(
         identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )

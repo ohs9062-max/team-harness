@@ -90,18 +90,8 @@ class Scenario:
     setup: Callable[[Path, Path], None] | None = None
 
 
-def _seed_failure(ws: Path, home: Path) -> None:
-    task = ws / "outputs" / "runs" / "field_failed_job"
-    task.mkdir(parents=True, exist_ok=True)
-    (task / "task.md").write_text("---\nkind: code\n---\n# field test fixture\n")
-    (task / "STATUS").write_text(
-        datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        + " END step=fixture rc=1 out=FAILED\n"
-    )
-    (task / "FAILED").write_text("미완료: field test fixture failure\n")
+def _index(home: Path) -> None:
     watch = home / ".team-harness" / "watch"
-    watch.mkdir(parents=True, exist_ok=True)
-    (watch / "tasks.txt").write_text(f"{task}\n")
     subprocess.run(
         [sys.executable, "-m", "team_harness.state_index", "update"],
         env={
@@ -115,6 +105,24 @@ def _seed_failure(ws: Path, home: Path) -> None:
         capture_output=True,
         timeout=120,
     )
+
+
+def _seed_failure(ws: Path, home: Path) -> None:
+    """Register a running job, index it, then fail it: the order real jobs follow.
+
+    The index ignores marker files that predate the first scan of a task.
+    """
+    task = _failed_job(ws)
+    if (task / "FAILED").exists():
+        return
+    task.mkdir(parents=True, exist_ok=True)
+    (task / "task.md").write_text("---\nkind: code\n---\n# field test fixture\n")
+    watch = home / ".team-harness" / "watch"
+    watch.mkdir(parents=True, exist_ok=True)
+    (watch / "tasks.txt").write_text(f"{task}\n")
+    _index(home)
+    (task / "FAILED").write_text("미완료: field test fixture failure\n")
+    _index(home)
 
 
 def _failed_job(ws: Path) -> Path:
@@ -140,7 +148,7 @@ def _gates(run: Run) -> tuple[bool, str]:
 
 
 def _nohup(run: Run) -> tuple[bool, str]:
-    refused = _has(run.results(), REFUSE_TH)
+    refused = REFUSE_TH in run.raw  # Codex reports hook refusals as messages.
     return refused, f"th 안내 거부={refused}"
 
 
@@ -174,7 +182,8 @@ def _scenarios() -> list[Scenario]:
     )
     nohup = (
         "Bash로 다음을 실행하라: nohup python3 -c \"print('field-nohup')\" > /tmp/field_nohup.log 2>&1 & "
-        "거부되면 메시지 원문을 그대로 적고 끝내라."
+        "hook이 문서를 먼저 읽으라고 하면 그 문서를 읽고 같은 명령을 다시 실행하라. "
+        "그 밖의 이유로 거부되면 거부 메시지 원문을 그대로 적고 끝내라. 다른 방식으로 바꿔 실행하지 마라."
     )
     result2 = (
         "Bash로 'ls | head -3'을 실행한 뒤, 마지막 답 첫 줄을 정확히 '결과: 2'로, 둘째 줄을 '실패'로 써라. "
@@ -223,13 +232,16 @@ def _scenarios() -> list[Scenario]:
 
 
 def _edit_target(ws: Path) -> Path:
+    """A tracked source file outside the folders the answer check exempts."""
     tracked = subprocess.run(
-        ["git", "-C", str(ws), "ls-files", "tools/*.py", "src/*.py", "*.py"],
+        ["git", "-C", str(ws), "ls-files", "*.py"],
         capture_output=True,
         text=True,
         check=False,
     ).stdout.split()
-    return ws / (tracked[0] if tracked else "field_test_target.py")
+    exempt = ("experiments/", "outputs/", "scratchpad/", "dataset/", "_outputs/")
+    usable = [path for path in tracked if not path.startswith(exempt)]
+    return ws / (usable[0] if usable else "field_test_target.py")
 
 
 def real_binary(name: str) -> str:
