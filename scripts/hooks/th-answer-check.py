@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Fail-open Stop adapter for Claude and Codex."""
+
 import hashlib
 import json
 import os
 from pathlib import Path
 import sys
 
-sys.path.insert(0, os.environ.get("TH_HARNESS_SRC", str(Path(__file__).resolve().parents[2] / "src")))
+sys.path.insert(
+    0,
+    os.environ.get("TH_HARNESS_SRC", str(Path(__file__).resolve().parents[2] / "src")),
+)
 
 
 def transcript_text(path):
@@ -22,7 +26,12 @@ def transcript_text(path):
                 if isinstance(content, str):
                     last = content
                 elif isinstance(content, list):
-                    parts = [p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") in ("text", "output_text")]
+                    parts = [
+                        p.get("text", "")
+                        for p in content
+                        if isinstance(p, dict)
+                        and p.get("type") in ("text", "output_text")
+                    ]
                     if parts:
                         last = "\n".join(parts)
         except (ValueError, AttributeError, TypeError):
@@ -34,7 +43,11 @@ def main():
     from team_harness.answer_check import check
     from team_harness.proc_observer import has_ancestor_command
 
-    if os.environ.get("TH_ROLE") == "worker" or any(os.environ.get(k) for k in ("TH_JOB_TASK", "TH_WORKER_OUTPUT_DIR")) or has_ancestor_command(("th-launch.sh", "th-job-start.sh"), max_args=2):
+    if (
+        os.environ.get("TH_ROLE") == "worker"
+        or any(os.environ.get(k) for k in ("TH_JOB_TASK", "TH_WORKER_OUTPUT_DIR"))
+        or has_ancestor_command(("th-launch.sh", "th-job-start.sh"), max_args=2)
+    ):
         return
     payload = json.load(sys.stdin)
     agy = "--agy" in sys.argv
@@ -42,12 +55,25 @@ def main():
         return
     text = payload.get("last_assistant_message")
     if not isinstance(text, str):
-        text = transcript_text(payload.get("transcriptPath") if agy else payload["transcript_path"])
-    reason = check(text)
-    session = payload.get("conversationId") if agy else payload.get("session_id") or payload.get("transcript_path")
+        text = transcript_text(
+            payload.get("transcriptPath") if agy else payload["transcript_path"]
+        )
+    from team_harness.answer_check import turn_facts
+
+    transcript = (
+        payload.get("transcriptPath") if agy else payload.get("transcript_path")
+    )
+    reason = check(text, turn_facts(transcript))
+    session = (
+        payload.get("conversationId")
+        if agy
+        else payload.get("session_id") or payload.get("transcript_path")
+    )
     if not reason or not session:
         return
-    watch = Path(os.environ.get("TH_WATCH_DIR", str(Path.home() / ".team-harness/watch")))
+    watch = Path(
+        os.environ.get("TH_WATCH_DIR", str(Path.home() / ".team-harness/watch"))
+    )
     state = watch / "answer-check"
     state.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256((str(session) + "\0" + text).encode()).hexdigest()
