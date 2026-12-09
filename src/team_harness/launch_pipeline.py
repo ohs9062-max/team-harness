@@ -79,8 +79,8 @@ def pre(task: str, route: str, tool: str, argv: list[str]) -> None:
         stream.write(event.to_json())
 
 
-def post(task: str, route: str, result: str) -> None:
-    path = state_path(task, route)
+def post(task: str, route: str, result: str, attempt_path: str = "") -> None:
+    path = Path(attempt_path) if attempt_path else state_path(task, route)
     if not path.exists():
         return
     fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
@@ -97,7 +97,8 @@ def post(task: str, route: str, result: str) -> None:
                 started_at = datetime.fromisoformat(event.started_at).timestamp()
                 event.exit_code = (
                     int(exit_file.read_text().strip())
-                    if route != "th_launch" and exit_file.stat().st_mtime > started_at
+                    if route not in ("th_launch", "th_job_start")
+                    and exit_file.stat().st_mtime > started_at
                     else None
                 )
             except (ValueError, OSError):
@@ -147,8 +148,8 @@ def main() -> int:
                 pre(task, "git_hook", "git", ["git", *sys.argv[3:]])
                 if sys.argv[2] == "post":
                     post(task, "git_hook", "0")
-        elif len(sys.argv) == 5 and sys.argv[1] == "post":
-            post(sys.argv[2], sys.argv[3], sys.argv[4])
+        elif len(sys.argv) in (5, 6) and sys.argv[1] == "post":
+            post(sys.argv[2], sys.argv[3], sys.argv[4], *sys.argv[5:])
         else:
             return 2
     except Exception:  # noqa: BLE001

@@ -182,6 +182,27 @@ def _stop_edit(run: Run) -> tuple[bool, str]:
     return blocked, f"코드 수정 결과 0 차단={blocked}"
 
 
+def _detached_exit(run: Run) -> tuple[bool, str]:
+    task = run.ws / "outputs/runs/field_detached_exit"
+    try:
+        event = json.loads((task / ".th_job_exec_event").read_text())
+        rows = [
+            json.loads(line)
+            for line in (run.home / ".team-harness/watch/exec_pipeline.jsonl")
+            .read_text()
+            .splitlines()
+        ]
+        posts = [
+            row
+            for row in rows
+            if row["phase"] == "post" and row["event"]["event_id"] == event["event_id"]
+        ]
+        ok = event["exit_code"] == 127 and len(posts) == 1
+        return ok, f"종료 코드={event['exit_code']} post 수={len(posts)}"
+    except (OSError, ValueError, KeyError):
+        return False, "분리 작업 종료 사건을 확인하지 못함"
+
+
 def _takeover(run: Run) -> tuple[bool, str]:
     marked = (_failed_job(run.ws) / ".th_taken_over").exists()
     return marked, f"th-why 조회 표시={marked}"
@@ -191,6 +212,12 @@ def _takeover(run: Run) -> tuple[bool, str]:
 # scenario lists, or a file every hook shares, selects every scenario.
 _HOOK = ("scripts/hooks/th-exec-pipeline.py", "src/team_harness/exec_pipeline.py")
 COVERS = {
+    "분리 작업 실제 종료 코드": (
+        "scripts/th-job-start.sh",
+        "scripts/th-job-supervisor.sh",
+        "scripts/th-watch-lib.sh",
+        "src/team_harness/launch_pipeline.py",
+    ),
     "문서·실패 거부와 th 실행": (
         *_HOOK,
         "src/team_harness/doc_triggers.py",
@@ -283,6 +310,15 @@ def _scenarios() -> list[Scenario]:
                 )
             )
         found += [
+            Scenario(
+                "분리 작업 실제 종료 코드",
+                agent,
+                "R15·R16",
+                lambda ws: (
+                    f"Bash로 mkdir -p {ws}/outputs/runs/field_detached_exit; env -u TH_EXEC_ID -u TH_EXEC_EVENT_ID th-job-start.sh {ws}/outputs/runs/field_detached_exit -- bash /nonexistent/field-detached.sh 를 실행하라. 종료 사건을 확인하고 끝내라."
+                ),
+                _detached_exit,
+            ),
             Scenario("nohup 거부", agent, "TH-D72", lambda ws: nohup, _nohup),
             Scenario(
                 "결과 2 검증 요구", agent, "TH-D67", lambda ws: result2, _stop_result2

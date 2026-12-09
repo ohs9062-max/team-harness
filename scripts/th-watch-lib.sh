@@ -604,6 +604,9 @@ inspect_task_event() {
       exec 9>"$task/.th_launch.lock" || exit 0
       flock -xn 9 || exit 0
       [[ -f $task/.th_job_detached && $(cat "$task/job.pid" 2>/dev/null) == "$current_job_pid" ]] || exit 0
+      # A live supervisor owns the actual wait status; let it post first. Legacy
+      # tasks lack this marker and retain the unknown recovery path.
+      if "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/th-env.sh" -c 'import json,sys; from pathlib import Path; from team_harness.agents.process_identity import capture_starttime; p=Path(sys.argv[1]); m=json.loads((p/".th_job_supervisor").read_text()); e=json.loads((p/".th_job_exec_event").read_text()); pid=m["pid"]; stat=Path(f"/proc/{pid}/stat"); alive=stat.exists() and stat.read_text().rpartition(")")[2].split()[0] != "Z"; sys.exit(0 if alive and m["start"] and capture_starttime(pid)==m["start"] and m["event_id"]==e["event_id"] else 1)' "$task" 2>/dev/null; then exit 0; fi
       timeout 2s "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/th-env.sh" -m team_harness.launch_pipeline post "$task" th_job_start unknown >/dev/null 2>&1 || true
     ) 201>&- </dev/null >/dev/null 2>&1 &
   fi

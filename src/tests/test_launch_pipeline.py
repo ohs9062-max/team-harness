@@ -255,7 +255,9 @@ def test_detached_job_watch_posts_once(
         time.sleep(1)
     event_after = json.loads((task / ".th_job_exec_event").read_text())
     assert event_after["ended_at"]
-    assert event_after["exit_code"] == (42 if with_file else None)
+    assert event_after["exit_code"] == (
+        128 + signal.SIGTERM if exit_value is None else exit_value
+    )
     rows = [
         row for row in ledger(watch) if row["event"]["event_id"] == event["event_id"]
     ]
@@ -457,3 +459,181 @@ def test_launch_report_result_code(
     assert event["result_code"] == expected
     assert event["exit_code"] is None
     assert str(report) in event["result_paths"]
+
+
+def test_detached_attempts_keep_separate_exit_events(tmp_path: Path) -> None:
+    import time
+
+    task, watch = tmp_path / "task", tmp_path / "watch"
+    task.mkdir()
+    env = dict(
+        os.environ, HOME=str(tmp_path), TH_WATCH_DIR=str(watch), TH_NO_DAEMON="1"
+    )
+    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE"):
+        env.pop(key, None)
+    for command in ("sleep 2; exit 7", "exit 3"):
+        subprocess.run(
+            [
+                str(ROOT / "scripts/th-job-start.sh"),
+                str(task),
+                "--",
+                "sh",
+                "-c",
+                command,
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+    time.sleep(4)
+    posts = [r for r in ledger(watch) if r["phase"] == "post"]
+    assert sorted(r["event"]["exit_code"] for r in posts) == [3, 7]
+    assert len({r["event"]["event_id"] for r in posts}) == 2
+
+
+def test_legacy_unknown_does_not_trust_unrelated_exit_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from team_harness.launch_pipeline import post
+    from team_harness.launch_pipeline import pre
+
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
+    monkeypatch.setenv("TH_NO_DAEMON", "1")
+    monkeypatch.delenv("TH_EXEC_ID", raising=False)
+    monkeypatch.delenv("TH_EXEC_EVENT_ID", raising=False)
+    task = tmp_path / "task"
+    task.mkdir()
+    pre(str(task), "th_job_start", "test", ["test"])
+    (task / "exit_code").write_text("42\n")
+    post(str(task), "th_job_start", "unknown")
+    assert json.loads((task / ".th_job_exec_event").read_text())["exit_code"] is None
+
+
+def test_detached_exec_missing_program(tmp_path: Path) -> None:
+    import time
+
+    task, watch = tmp_path / "task", tmp_path / "watch"
+    task.mkdir()
+    env = dict(
+        os.environ, HOME=str(tmp_path), TH_WATCH_DIR=str(watch), TH_NO_DAEMON="1"
+    )
+    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE"):
+        env.pop(key, None)
+    subprocess.run(
+        [
+            str(ROOT / "scripts/th-job-start.sh"),
+            str(task),
+            "--",
+            "/nonexistent/th-test-exec",
+        ],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    time.sleep(1)
+    posts = [r for r in ledger(watch) if r["phase"] == "post"]
+    assert len(posts) == 1 and posts[0]["event"]["exit_code"] == 127
+
+
+def test_dead_supervisor_recovers_unknown(tmp_path: Path) -> None:
+    import signal
+    import time
+
+    task, watch = tmp_path / "task", tmp_path / "watch"
+    task.mkdir()
+    env = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        TH_WATCH_DIR=str(watch),
+        TH_NO_DAEMON="1",
+        TH_ONCE="1",
+        TH_JEV_WATCH="off",
+        TEAM_HARNESS_JEV="0",
+    )
+    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE", "TH_WORKER_OUTPUT_DIR"):
+        env.pop(key, None)
+    proc = subprocess.run(
+        [str(ROOT / "scripts/th-job-start.sh"), str(task), "--", "sleep", "30"],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    supervisor = json.loads((task / ".th_job_supervisor").read_text())
+    os.kill(supervisor["pid"], signal.SIGKILL)
+    os.killpg(int(proc.stdout.strip()), signal.SIGTERM)
+    time.sleep(1)
+    (task / "exit_code").write_text("42\n")
+    subprocess.run(
+        [str(ROOT / "scripts/th-watchd.sh")],
+        env=env,
+        check=True,
+        capture_output=True,
+        timeout=20,
+    )
+    # A first scan may still observe the terminated process; the next scan recovers it.
+    time.sleep(1)
+    subprocess.run(
+        [str(ROOT / "scripts/th-watchd.sh")],
+        env=env,
+        check=True,
+        capture_output=True,
+        timeout=20,
+    )
+    posts = [r for r in ledger(watch) if r["phase"] == "post"]
+    assert len(posts) == 1 and posts[0]["event"]["exit_code"] is None
+
+
+def test_watcher_cannot_close_event_while_supervisor_waits_for_launch_lock(
+    tmp_path: Path,
+) -> None:
+    import fcntl
+    import time
+
+    task, watch = tmp_path / "task", tmp_path / "watch"
+    task.mkdir()
+    env = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        TH_WATCH_DIR=str(watch),
+        TH_NO_DAEMON="1",
+        TH_ONCE="1",
+        TH_JEV_WATCH="off",
+        TEAM_HARNESS_JEV="0",
+    )
+    for key in ("TH_EXEC_ID", "TH_EXEC_EVENT_ID", "TH_ROLE", "TH_WORKER_OUTPUT_DIR"):
+        env.pop(key, None)
+    subprocess.run(
+        [
+            str(ROOT / "scripts/th-job-start.sh"),
+            str(task),
+            "--",
+            "sh",
+            "-c",
+            "sleep 1; exit 7",
+        ],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    with (task / ".th_launch.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        time.sleep(2)
+        subprocess.run(
+            [str(ROOT / "scripts/th-watchd.sh")],
+            env=env,
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+        assert not [r for r in ledger(watch) if r["phase"] == "post"]
+    time.sleep(1)
+    subprocess.run(
+        [str(ROOT / "scripts/th-watchd.sh")],
+        env=env,
+        check=True,
+        capture_output=True,
+        timeout=20,
+    )
+    posts = [r for r in ledger(watch) if r["phase"] == "post"]
+    assert len(posts) == 1 and posts[0]["event"]["exit_code"] == 7

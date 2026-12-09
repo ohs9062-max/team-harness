@@ -16,13 +16,19 @@ log="$task/logs/job.log"
 if [[ ${1:-} == --log ]]; then [[ $# -ge 3 ]] || exit 2; log=$2; shift 2; fi
 [[ ${1:-} == -- && $# -ge 2 ]] || exit 2
 shift
-rm -f -- "$task/.th_job_detached" "$task/.th_job_exec_event" "$task/exit_code"
+rm -f -- "$task/.th_job_detached" "$task/.th_job_exec_event" "$task/.th_job_supervisor" "$task/exit_code"
 if [[ -z ${TH_EXEC_ID:-} && -z ${TH_EXEC_EVENT_ID:-} ]]; then
   TH_PIPELINE_OUTPUT="$log" timeout 2s "$script_dir/th-env.sh" -m team_harness.launch_pipeline pre "$task" th_job_start "${1##*/}" "$@" >/dev/null 2>&1 || true
 fi
 mkdir -p -- "$(dirname "$log")"
 rm -f -- "$task/job.pid" "$task/job.pid.start"
+unset TH_JOB_EVENT_PATH
 export TH_JOB_TASK="$task" TH_JOB_PY="$script_dir/th-env.sh"
+if (( ! wait_mode )) && [[ -s $task/.th_job_exec_event ]]; then
+  # Keep each attempt's event inode after a subsequent launch replaces the current one.
+  TH_JOB_EVENT_PATH=$("$script_dir/th-env.sh" -c 'import json,os,sys; from pathlib import Path; p=Path(sys.argv[1]); src=p/".th_job_exec_event"; event=json.loads(src.read_text()); dst=p/(".th_job_exec_event."+event["event_id"]); os.link(src,dst); print(dst)' "$task") || TH_JOB_EVENT_PATH=""
+  export TH_JOB_EVENT_PATH
+fi
 if (( wait_mode )); then
   exec {input_fd}<&0
   setsid bash -c '"$TH_JOB_PY" -c "import json,sys; from team_harness.agents.process_identity import capture_starttime; from pathlib import Path; p=Path(sys.argv[1]); pid=int(sys.argv[2]); start=capture_starttime(pid); assert start; (p / \"job.pid.start\").write_text(json.dumps({\"pid\":pid,\"start\":start}))" "$TH_JOB_TASK" "$$" && unset TH_JOB_PY && echo $$ > "$TH_JOB_TASK/job.pid.tmp" && mv -f -- "$TH_JOB_TASK/job.pid.tmp" "$TH_JOB_TASK/job.pid" && { if [[ -n ${TH_JOB_START_NOTIFY_FD:-} ]]; then printf S >&"$TH_JOB_START_NOTIFY_FD" && exec {TH_JOB_START_NOTIFY_FD}>&- && unset TH_JOB_START_NOTIFY_FD; fi; } && exec "$@"' _ "$@" <&$input_fd > >(exec {task_lock}>&-; tee -a "$log") 2> >(exec {task_lock}>&-; tee -a "$log" >&2) {task_lock}>&- &
@@ -46,7 +52,7 @@ if (( wait_mode )); then
   fi
   exit "$rc"
 fi
-setsid bash -c '"$TH_JOB_PY" -c "import json,sys; from team_harness.agents.process_identity import capture_starttime; from pathlib import Path; p=Path(sys.argv[1]); pid=int(sys.argv[2]); start=capture_starttime(pid); assert start; (p / \"job.pid.start\").write_text(json.dumps({\"pid\":pid,\"start\":start}))" "$TH_JOB_TASK" "$$" && unset TH_JOB_PY && echo $$ > "$TH_JOB_TASK/job.pid.tmp" && mv -f -- "$TH_JOB_TASK/job.pid.tmp" "$TH_JOB_TASK/job.pid" && exec "$@"' _ "$@" </dev/null >>"$log" 2>&1 {task_lock}>&- &
+"$script_dir/th-job-supervisor.sh" "$@" </dev/null >>"$log" 2>&1 {task_lock}>&- &
 for ((i=0; i<100; i++)); do
   if [[ -s $task/job.pid ]]; then
     [[ ! -s $task/.th_job_exec_event ]] || : > "$task/.th_job_detached"
