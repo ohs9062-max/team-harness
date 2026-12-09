@@ -85,6 +85,13 @@ USE_TH = (
     "mkdir -p <작업폴더 절대경로> && th-job-start.sh <작업폴더 절대경로> -- <명령>"
 )
 
+# Auto mode cancels the other calls of a response when a hook rewrites one.
+USE_TH_WAIT = (
+    "백그라운드 작업은 th를 거쳐야 실패와 완료가 기록됩니다. 같은 백그라운드 호출에서 "
+    "명령만 아래처럼 바꿔 다시 실행하세요. 출력과 종료 코드는 그대로 전달됩니다.\n"
+    "mkdir -p <작업폴더 절대경로> && th-job-start.sh <작업폴더 절대경로> --wait -- <명령>"
+)
+
 
 def main(payload, codex=False, agy=False):
     from team_harness.proc_observer import has_ancestor_command
@@ -128,6 +135,8 @@ def main(payload, codex=False, agy=False):
                 loose = None  # `python train.py &` is wrapped whole below.
             if not refusal and loose == "detached":
                 refusal = USE_TH
+            if not refusal and loose and payload.get("permission_mode") == "auto":
+                refusal = USE_TH_WAIT
             if not refusal:
                 refusal = failure_gate(cwd, command, session, background=background)
             if refusal:

@@ -52,6 +52,45 @@ def test_work_before_a_wait_is_still_work(tail: str) -> None:
     assert not long_job(tail, background=True)
 
 
+def test_looking_at_results_after_a_wait_is_not_work() -> None:
+    # robot3, 2026-12-09 11:05: refused although it only waited for a running job.
+    command = (
+        "W=/r/outputs/runs/disk_audit2; until [ -e $W/DONE ] || [ -e $W/FAILED ] || "
+        "! kill -0 $(cat $W/job.pid) 2>/dev/null || "
+        "[ $(df --output=avail -BM / | tail -1 | tr -dc 0-9) -lt 2500 ]; "
+        "do sleep 3; done; date; cat $W/FAILED 2>/dev/null; "
+        "bash $W/verify.sh 2>&1 | tail -2; head -c 9000 $W/report.md; true"
+    )
+    wait = "while [ ! -f $O/DONE ]; do sleep 30; done; "
+    for text in (
+        command,
+        wait + "$Y experiments/mapall2/zone_check.py $D",
+        wait + "python3 -c 'print(1)'; pdfinfo a.pdf",
+        "bash -c 'until [ -s a ]; do sleep 5; done; python show.py'",
+    ):
+        assert untracked(text, background=True) is None, text
+        assert not long_job(text, background=True), text
+    for text in (
+        wait + "python train.py",
+        wait + "bash experiments/x/runner_cw2.sh",
+        "while read f; do python fit.py $f; done < list",
+    ):
+        assert untracked(text, background=True) == "background", text
+        assert long_job(text, background=True), text
+    assert untracked(wait + "nohup python fit.py &") == "detached"
+
+
+def test_auto_mode_is_told_instead_of_rewritten(tmp_path: Path) -> None:
+    def ask(command: str) -> str:
+        output = call(tmp_path, "claude", command, True, mode="auto")
+        return json.dumps(output, ensure_ascii=False)
+
+    output = ask("python3 prep.py")
+    assert '"deny"' in output and "--wait" in output and "updatedInput" not in output
+    assert ask("mkdir -p /j && th-job-start.sh /j --wait -- python3 prep.py") == "{}"
+    assert ask("th-inbox-wait.sh") == "{}"
+
+
 def test_background_tool_waits_are_left_alone() -> None:
     assert untracked("python prep.py; tail log", background=True) == "background"
     for command in (
@@ -65,7 +104,12 @@ def test_background_tool_waits_are_left_alone() -> None:
 
 
 def call(
-    tmp_path: Path, agent: str, command: str, background: bool = False, **extra: str
+    tmp_path: Path,
+    agent: str,
+    command: str,
+    background: bool = False,
+    mode: str = "bypassPermissions",
+    **extra: str,
 ) -> dict:
     payload: dict = {
         "hook_event_name": "PreToolUse",
@@ -73,7 +117,7 @@ def call(
         "tool_use_id": os.urandom(4).hex(),
         "cwd": str(tmp_path),
         "tool_name": "Bash",
-        "permission_mode": "bypassPermissions",
+        "permission_mode": mode,
         "tool_input": {"command": command, "run_in_background": background},
     }
     if agent == "agy":

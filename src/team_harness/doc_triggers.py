@@ -29,8 +29,9 @@ _IDLE = {
     *("sleep", "wait", "echo", "printf", "date", "cd", "grep", "rg", "ls", "pgrep"),
     *("ps", "kill", "wc", "cut", "tr", "sort", "uniq", "awk", "jq", "stat", "df"),
     *("du", "free", "nvidia-smi", "mkdir", "touch", "export", "set", "seq", "}"),
-    *("inotifywait", "read"),
+    *("inotifywait", "read", "find", "wmctrl", "md5sum", "sha256sum", "verify.sh"),
 }
+_STARTER = re.compile(r"(?:^|[/_])(?:train|runner|run)\w*\.(?:py|sh)$")
 
 
 def parse_map(project_dir: str | Path) -> list[tuple[str, str, list[str]]]:
@@ -238,11 +239,35 @@ def _program(argv: list[str]) -> tuple[list[str], bool]:
     return argv, detached
 
 
+def _looking(segments: list[list[str]]) -> int:
+    """Return where a command stops starting work and only waits for some.
+
+    `until [ -f DONE ]; do sleep 5; done; bash check.sh` waits and then looks.
+    """
+    for start, segment in enumerate(segments):
+        if segment and segment[0] in ("until", "while"):
+            for later in segments[start:]:
+                if _program(later)[0][:1] == ["sleep"]:
+                    return start
+                if later[:1] == ["done"]:
+                    break
+    return len(segments)
+
+
+def _idle(name: str, argv: list[str], looking: bool) -> bool:
+    # Leftovers of `$(cmd 2>/dev/null)` are not programs.
+    if name in _IDLE or re.match(r"\d*[<>]|-", name):
+        return True
+    return looking and not any(_STARTER.search(x) for x in argv)
+
+
 def long_job(
     command: str, directory: str | Path = ".", *, background: bool = False
 ) -> bool:
     """Tell whether a command starts detached work, whatever the script is called."""
-    for segment in _segments(command):
+    segments = _segments(command)
+    looking = _looking(segments)
+    for index, segment in enumerate(segments):
         argv, detached = _program(segment)
         if not argv:
             continue
@@ -260,9 +285,9 @@ def long_job(
             name = Path(script).name
         if name in ("th-job-start.sh", "th-job-start"):
             return True
-        if name.startswith("th-") or name in _IDLE:
+        if name.startswith("th-") or _idle(name, argv, False):
             continue
-        if detached or background:
+        if detached or (background and not _idle(name, argv, index >= looking)):
             return True
         # `resume.sh status` asks about work that the same script could start.
         if script.endswith(".sh") and not _QUERIES.intersection(argv[1:]):
@@ -287,11 +312,13 @@ def untracked(
     "detached" work outlives its shell, so wrapping the shell cannot follow it.
     "background" work ends with its shell and can be wrapped as a whole.
     """
-    programs = [_program(segment) for segment in _segments(command)]
+    segments = _segments(command)
+    looking = _looking(segments)
+    programs = [_program(segment) for segment in segments]
     # `a & b & wait` keeps its children, so nothing is left behind.
     waits = any(argv and argv[0] == "wait" for argv, _ in programs)
     found = None
-    for argv, detached in programs:
+    for index, (argv, detached) in enumerate(programs):
         if not argv:
             continue
         name = Path(argv[0]).name
@@ -301,6 +328,8 @@ def untracked(
                 inner = untracked(operands[0], directory, background=background)
                 if inner == "detached":
                     return inner
+                found = found or inner
+                continue
             if operands:
                 name = Path(operands[0]).name
         if name.startswith("th-"):
@@ -308,11 +337,11 @@ def untracked(
             background = False
             found = None
             continue
-        if name in _IDLE:
+        if _idle(name, argv, False):
             continue
         if detached and not waits:
             return "detached"
-        if background:
+        if background and not _idle(name, argv, index >= looking):
             found = "background"
     return found
 
