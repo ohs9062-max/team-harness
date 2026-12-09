@@ -11,8 +11,10 @@ fi
 needs_canary=0
 needs_crosscheck=0
 revisions_to_check=()
+pushed_tips=()
 while read -r local_ref local_sha remote_ref remote_sha; do
   [[ $local_sha =~ ^0+$ ]] && continue
+  pushed_tips+=("$local_sha")
   if [[ $remote_sha =~ ^0+$ ]]; then
     revisions=$(git rev-list "$local_sha" --not --remotes)
   else
@@ -46,6 +48,15 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     fi
   done <<< "$revisions"
 done
+# AGENTS.md 0 완료 판정: 코드 변경은 다른 워크스페이스 임시 브랜치의 실제 세션 시험을 통과해야 반영한다.
+if (( needs_canary )); then
+  for tip in "${pushed_tips[@]}"; do
+    if ! "$hook_root/scripts/th-env.sh" -m team_harness.field_test check "$tip"; then
+      printf '[pre-push] %s: 실사용 시험 통과 기록이 없습니다. 먼저 scripts/th-field-test.sh 를 실행하세요 (AGENTS.md 0 완료 판정).\n' "${tip:0:12}" >&2
+      exit 1
+    fi
+  done
+fi
 if (( needs_canary )); then
   skip=${TH_CANARY_SKIP:-}
   if [[ -n ${skip//[[:space:]]/} ]]; then

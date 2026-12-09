@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shlex
 import shutil
@@ -651,8 +652,11 @@ def install_git_hooks(root: Path, home: Path) -> str:
     return "installed"
 
 
-def apply(root: Path = ROOT, home: Path | None = None) -> dict:
+def apply(root: Path = ROOT, home: Path | None = None, candidate: bool = False) -> dict:
+    """Deploy; candidate=True stages an unpushed commit into a throwaway HOME."""
     home = home or Path.home()
+    if candidate and home.resolve() == Path(pwd.getpwuid(os.getuid()).pw_dir).resolve():
+        raise ValueError("candidate deployment only targets a throwaway HOME")
     directory = home / ".team-harness"
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "deployment.lock").open("a") as lock:
@@ -662,9 +666,16 @@ def apply(root: Path = ROOT, home: Path | None = None) -> dict:
             raise ValueError(
                 "commit and validate tracked changes before global deployment"
             )
-        if git(
-            root, "merge-base", "--is-ancestor", revision, "refs/remotes/origin/main"
-        ).returncode:
+        if (
+            not candidate
+            and git(
+                root,
+                "merge-base",
+                "--is-ancestor",
+                revision,
+                "refs/remotes/origin/main",
+            ).returncode
+        ):
             raise ValueError(
                 "push the candidate to origin/main before global deployment"
             )
@@ -716,9 +727,9 @@ def apply(root: Path = ROOT, home: Path | None = None) -> dict:
             atomic_write(bin_dir / "th", wrapper.encode(), 0o755)
         installed[str(bin_dir / "th")] = digest(bin_dir / "th")
         installed.update(install_hooks(root, home))
-        git_hooks = install_git_hooks(root, home)
+        git_hooks = "candidate" if candidate else install_git_hooks(root, home)
         shim_enabled = (home / ".team-harness/shim/enabled").is_file()
-        if shim_enabled:
+        if shim_enabled and not candidate:
             install_shim(root, home)
         result = {
             "schema": 1,
@@ -729,7 +740,7 @@ def apply(root: Path = ROOT, home: Path | None = None) -> dict:
             "deployed_at": datetime.now().astimezone().isoformat(),
             "files": installed,
             "links": links,
-            "worktrees": sync_worktrees(root, revision),
+            "worktrees": [] if candidate else sync_worktrees(root, revision),
         }
         atomic_write(
             directory / "deployment.json",

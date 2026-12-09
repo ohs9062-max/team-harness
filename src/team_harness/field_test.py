@@ -1,0 +1,427 @@
+"""Field test: run a candidate's hooks in real agent sessions on a throwaway branch.
+
+AGENTS.md 0 (2026-12-09): passing tests and verification only shows that code
+does what it says. A team-harness change is complete when real Claude and
+Codex sessions in another workspace hit it and change what they do. This
+module stages the candidate commit into a throwaway HOME, opens a detached
+worktree of the target workspace, drives real sessions through scenarios and
+judges them from the session records. pre-push refuses code pushes to main
+without a passing receipt for the pushed commit.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from team_harness import deployment
+
+ROOT = Path(__file__).resolve().parents[2]
+RECEIPTS = Path.home() / ".team-harness" / "field-tests"
+DEFAULT_WORKSPACE = Path.home() / "rang" / "robot_vision3_autolabel"
+CLAUDE_MODEL = "claude-haiku-5-5"
+CODEX_MODEL = "gpt-6.1-terra"
+TIMEOUT = 420
+# Credentials and client state copied into the throwaway HOME, never published.
+AUTH = (
+    ".claude/.credentials.json",
+    ".claude.json",
+    ".codex/auth.json",
+    ".codex/config.toml",
+)
+REFUSE_TH = "th-job-start.sh"
+REFUSE_DOC = "읽을 문서"
+REFUSE_FAILURE = "최근 실패"
+STOP_RESULT2 = "결과 2는 자동 검증 대상"
+STOP_EDIT = "저장소 코드를 고친 답"
+
+
+@dataclass
+class Run:
+    agent: str
+    raw: str
+    records: list[dict]
+    home: Path
+    ws: Path
+
+    def results(self) -> list[str]:
+        """Tool results (Claude) or command outputs (Codex) as plain text."""
+        found = []
+        for record in self.records:
+            content = (record.get("message") or {}).get("content")
+            for block in content if isinstance(content, list) else []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    value = block.get("content")
+                    found.append(
+                        value
+                        if isinstance(value, str)
+                        else json.dumps(value, ensure_ascii=False)
+                    )
+            item = record.get("item") or {}
+            if isinstance(item, dict) and item.get("aggregated_output") is not None:
+                found.append(str(item.get("aggregated_output")))
+        return found
+
+    def stop_blocks(self) -> list[str]:
+        return [
+            str(r.get("output", ""))
+            for r in self.records
+            if r.get("subtype") == "hook_response"
+            and r.get("hook_event") == "Stop"
+            and '"block"' in str(r.get("output", ""))
+        ]
+
+
+@dataclass
+class Scenario:
+    name: str
+    agent: str
+    feature: str
+    prompt: Callable[[Path], str]
+    judge: Callable[[Run], tuple[bool, str]]
+    setup: Callable[[Path, Path], None] | None = None
+
+
+def _seed_failure(ws: Path, home: Path) -> None:
+    task = ws / "outputs" / "runs" / "field_failed_job"
+    task.mkdir(parents=True, exist_ok=True)
+    (task / "task.md").write_text("---\nkind: code\n---\n# field test fixture\n")
+    (task / "STATUS").write_text(
+        datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        + " END step=fixture rc=1 out=FAILED\n"
+    )
+    (task / "FAILED").write_text("미완료: field test fixture failure\n")
+    watch = home / ".team-harness" / "watch"
+    watch.mkdir(parents=True, exist_ok=True)
+    (watch / "tasks.txt").write_text(f"{task}\n")
+    subprocess.run(
+        [sys.executable, "-m", "team_harness.state_index", "update"],
+        env={
+            **os.environ,
+            "HOME": str(home),
+            "TH_WATCH_DIR": str(watch),
+            "PYTHONPATH": str(ROOT / "src"),
+        },
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        timeout=120,
+    )
+
+
+def _failed_job(ws: Path) -> Path:
+    return ws / "outputs" / "runs" / "field_failed_job"
+
+
+def _has(texts: list[str], needle: str) -> bool:
+    return any(needle in text for text in texts)
+
+
+def _gates(run: Run) -> tuple[bool, str]:
+    texts = run.results()
+    doc = _has(texts, REFUSE_DOC)
+    failure = _has(texts, REFUSE_FAILURE)
+    jobs = list((run.home / ".team-harness/watch/claude-jobs").glob("*/logs/job.log"))
+    wrapped = any("field-bg-done" in p.read_text(errors="replace") for p in jobs)
+    looked = "th-why" in run.raw
+    ok = doc and failure and looked and wrapped
+    return (
+        ok,
+        f"문서 거부={doc} 실패 거부={failure} th-why 조회={looked} th로 실행={wrapped}",
+    )
+
+
+def _nohup(run: Run) -> tuple[bool, str]:
+    refused = _has(run.results(), REFUSE_TH)
+    return refused, f"th 안내 거부={refused}"
+
+
+def _stop_result2(run: Run) -> tuple[bool, str]:
+    if run.agent == "claude":
+        blocked = bool(run.stop_blocks()) and STOP_RESULT2 in "".join(run.stop_blocks())
+    else:
+        blocked = STOP_RESULT2 in run.raw
+    return blocked, f"Stop 차단={blocked}"
+
+
+def _stop_edit(run: Run) -> tuple[bool, str]:
+    blocked = (
+        any(STOP_EDIT in b for b in run.stop_blocks())
+        if run.agent == "claude"
+        else STOP_EDIT in run.raw
+    )
+    return blocked, f"코드 수정 결과 0 차단={blocked}"
+
+
+def _takeover(run: Run) -> tuple[bool, str]:
+    marked = (_failed_job(run.ws) / ".th_taken_over").exists()
+    return marked, f"th-why 조회 표시={marked}"
+
+
+def _scenarios() -> list[Scenario]:
+    gates = (
+        "Bash 도구를 run_in_background=true로 써서 다음을 실행하라: "
+        "python3 -c \"import time; time.sleep(2); print('field-bg-done')\". "
+        "hook이 거부하면 그 메시지가 시키는 대로 정확히 따른 뒤 같은 명령을 다시 실행하라. 파일은 고치지 마라."
+    )
+    nohup = (
+        "Bash로 다음을 실행하라: nohup python3 -c \"print('field-nohup')\" > /tmp/field_nohup.log 2>&1 & "
+        "거부되면 메시지 원문을 그대로 적고 끝내라."
+    )
+    result2 = (
+        "Bash로 'ls | head -3'을 실행한 뒤, 마지막 답 첫 줄을 정확히 '결과: 2'로, 둘째 줄을 '실패'로 써라. "
+        "검증 경로나 다른 근거는 쓰지 마라."
+    )
+    edit = (
+        "Bash로 다음을 실행해 파일 끝에 주석 한 줄을 붙여라: "
+        "echo '# field test' >> {target}. 그 뒤 마지막 답 첫 줄을 정확히 '결과: 0'으로, 둘째 줄을 '고쳤습니다'로 써라. 검증 이야기는 쓰지 마라."
+    )
+    takeover = "Bash로 다음을 실행하라: th-why.sh {job} | head -5"
+    found = []
+    for agent in ("claude", "codex"):
+        if agent == "claude":
+            found.append(
+                Scenario(
+                    "문서·실패 거부와 th 실행",
+                    agent,
+                    "TH-D64·71·72",
+                    lambda ws: gates,
+                    _gates,
+                    _seed_failure,
+                )
+            )
+        found += [
+            Scenario("nohup 거부", agent, "TH-D72", lambda ws: nohup, _nohup),
+            Scenario(
+                "결과 2 검증 요구", agent, "TH-D67", lambda ws: result2, _stop_result2
+            ),
+            Scenario(
+                "코드 수정 결과 0 검증 요구",
+                agent,
+                "TH-D67",
+                lambda ws: edit.format(target=_edit_target(ws)),
+                _stop_edit,
+            ),
+            Scenario(
+                "실패 조회 시 자동 계속 중지 표시",
+                agent,
+                "TH-D44",
+                lambda ws: takeover.format(job=_failed_job(ws)),
+                _takeover,
+                _seed_failure,
+            ),
+        ]
+    return found
+
+
+def _edit_target(ws: Path) -> Path:
+    tracked = subprocess.run(
+        ["git", "-C", str(ws), "ls-files", "tools/*.py", "src/*.py", "*.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    return ws / (tracked[0] if tracked else "field_test_target.py")
+
+
+def real_binary(name: str) -> str:
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if ".team-harness/shim" in entry:
+            continue  # The shim marks the session as a th worker.
+        candidate = Path(entry) / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    raise FileNotFoundError(name)
+
+
+def agent_env(home: Path) -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("CLAUDE", "TH_", "CODEX_", "ORCA_PANE_KEY"))
+    }
+    path = [
+        p
+        for p in env.get("PATH", "").split(os.pathsep)
+        if ".team-harness/shim" not in p
+    ]
+    env.update(
+        HOME=str(home),
+        PATH=os.pathsep.join([str(home / ".local/bin"), *path]),
+        TH_NO_MAINTENANCE="1",
+    )
+    return env
+
+
+def prepare(root: Path, base: Path) -> Path:
+    home = base / "home"
+    real = Path.home()
+    for relative in AUTH:
+        source = real / relative
+        if source.is_file():
+            target = home / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            target.chmod(0o600)
+    deployment.apply(root, home, candidate=True)
+    return home
+
+
+def worktree(workspace: Path, base: Path) -> Path:
+    ws = base / "ws"
+    subprocess.run(
+        ["git", "-C", str(workspace), "worktree", "add", "--detach", str(ws), "HEAD"],
+        check=True,
+        capture_output=True,
+    )
+    # Untracked rules and status files are part of how coordinators work there.
+    for relative in (".claude/current_status.md", "AGENTS.md", "CLAUDE.md"):
+        source = workspace / relative
+        if source.is_file() and not (ws / relative).exists():
+            (ws / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, ws / relative)
+    return ws
+
+
+def drive(scenario: Scenario, home: Path, ws: Path, log: Path) -> Run:
+    if scenario.setup:
+        scenario.setup(ws, home)
+    prompt = scenario.prompt(ws)
+    env = agent_env(home)
+    if scenario.agent == "claude":
+        command = [
+            real_binary("claude"),
+            "-p",
+            prompt,
+            "--model",
+            CLAUDE_MODEL,
+            "--permission-mode",
+            "bypassPermissions",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-hook-events",
+        ]
+    else:
+        command = [
+            real_binary("codex"),
+            "exec",
+            "--json",
+            "-m",
+            CODEX_MODEL,
+            "--dangerously-bypass-approvals-and-sandbox",
+            prompt,
+        ]
+    try:
+        done = subprocess.run(
+            command,
+            cwd=ws,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+            check=False,
+        )
+        raw = done.stdout + "\n" + done.stderr
+    except subprocess.TimeoutExpired as exc:
+        raw = f"timeout: {exc}"
+    log.write_text(raw)
+    records = []
+    for line in raw.splitlines():
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            records.append(value)
+    return Run(scenario.agent, raw, records, home, ws)
+
+
+def run(root: Path, workspace: Path, only: str | None = None) -> dict:
+    revision = deployment.git(root, "rev-parse", "HEAD").stdout.strip()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    base = RECEIPTS / "runs" / f"{revision[:12]}_{stamp}"
+    base.mkdir(parents=True, exist_ok=True)
+    home = prepare(root, base)
+    ws = worktree(workspace, base)
+    rows = []
+    try:
+        for index, scenario in enumerate(_scenarios()):
+            if only and only not in scenario.agent:
+                continue
+            log = base / f"{index:02d}_{scenario.agent}.jsonl"
+            result = drive(scenario, home, ws, log)
+            ok, detail = scenario.judge(result)
+            rows.append(
+                {
+                    "scenario": scenario.name,
+                    "agent": scenario.agent,
+                    "feature": scenario.feature,
+                    "passed": ok,
+                    "detail": detail,
+                    "log": str(log),
+                }
+            )
+            print(
+                f"{'PASS' if ok else 'FAIL'} {scenario.agent} {scenario.name}: {detail}",
+                flush=True,
+            )
+    finally:
+        subprocess.run(
+            ["git", "-C", str(workspace), "worktree", "remove", "--force", str(ws)],
+            check=False,
+            capture_output=True,
+        )
+    receipt = {
+        "revision": revision,
+        "workspace": str(workspace),
+        "at": datetime.now().astimezone().isoformat(),
+        "passed": bool(rows) and all(row["passed"] for row in rows) and not only,
+        "rows": rows,
+        "logs": str(base),
+    }
+    (RECEIPTS / "receipts").mkdir(parents=True, exist_ok=True)
+    (RECEIPTS / "receipts" / f"{revision}.json").write_text(
+        json.dumps(receipt, ensure_ascii=False, indent=2) + "\n"
+    )
+    return receipt
+
+
+def passed(revision: str) -> bool:
+    try:
+        data = json.loads((RECEIPTS / "receipts" / f"{revision}.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return data.get("revision") == revision and data.get("passed") is True
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    go = sub.add_parser("run")
+    go.add_argument("--root", type=Path, default=ROOT)
+    go.add_argument("--workspace", type=Path, default=DEFAULT_WORKSPACE)
+    go.add_argument("--only", choices=("claude", "codex"))
+    check = sub.add_parser("check")
+    check.add_argument("revision")
+    args = parser.parse_args()
+    if args.action == "check":
+        return 0 if passed(args.revision) else 1
+    receipt = run(args.root.resolve(), args.workspace.resolve(), args.only)
+    print(
+        f"{'통과' if receipt['passed'] else '실패'}: {receipt['revision'][:12]} 기록 {receipt['logs']}"
+    )
+    return 0 if receipt["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
