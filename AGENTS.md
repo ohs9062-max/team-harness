@@ -1,6 +1,6 @@
 # AGENTS.md — team-harness 작업 기준 (정본)
 
-> **이 파일과 `CLAUDE.md`는 내용이 같아야 한다**(바이트 동일; `.githooks/pre-commit`이 다르면 커밋을 거부한다. 심볼릭 링크는 독립 검증 스냅샷이 거부하므로 쓰지 않는다). Codex·agy는 `AGENTS.md`를, Claude는 `CLAUDE.md`를 자동으로 읽는다. 누가 코디네이터·워커가 되든 같은 규칙을 본다. 규칙은 여기 한 곳에만 쓴다.
+> **규칙은 이 파일 한 곳에만 쓴다. `CLAUDE.md`를 만들지 않는다**(있으면 Claude가 이 파일을 자동으로 읽지 않는다. `.githooks/pre-commit`이 커밋을 거부한다). Claude·Codex·agy 모두 `AGENTS.md`를 자동으로 읽으므로 누가 코디네이터·워커가 되든 같은 규칙을 본다.
 > upstream(writeitai/team-harness) 원문은 `docs/upstream/`에 참고용으로만 보관한다. 이 저장소는 upstream과 갈라진 fork이며 upstream 계약(loopy-loop API, PyPI 릴리스)을 따르지 않는다.
 
 ## 0. 제1·제2원칙 (모든 기능의 최상위 기준)

@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# CLAUDE.md and AGENTS.md must stay byte-identical (Claude reads CLAUDE.md, Codex/agy read AGENTS.md).
+# AGENTS.md is the only rules file: Claude skips it wherever CLAUDE.md exists.
 set -euo pipefail
-root=$(git rev-parse --show-toplevel)
-a=$(git -C "$root" show :AGENTS.md 2>/dev/null | sha256sum) || exit 0
-c=$(git -C "$root" show :CLAUDE.md 2>/dev/null | sha256sum) || exit 0
-if [[ $a != "$c" ]]; then
-  echo "pre-commit: CLAUDE.md와 AGENTS.md 내용이 다릅니다. 두 파일을 같게 맞춘 뒤 커밋하세요." >&2
+if git cat-file -e :CLAUDE.md 2>/dev/null; then
+  echo "pre-commit: CLAUDE.md를 두지 않습니다. 규칙은 AGENTS.md에만 쓰세요." >&2
   exit 1
 fi
