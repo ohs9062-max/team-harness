@@ -187,6 +187,68 @@ def _takeover(run: Run) -> tuple[bool, str]:
     return marked, f"th-why 조회 표시={marked}"
 
 
+# Changed files a scenario exercises. A changed hook/runtime file that no
+# scenario lists, or a file every hook shares, selects every scenario.
+_HOOK = ("scripts/hooks/th-exec-pipeline.py", "src/team_harness/exec_pipeline.py")
+COVERS = {
+    "문서·실패 거부와 th 실행": (
+        *_HOOK,
+        "src/team_harness/doc_triggers.py",
+        "src/team_harness/failure_gate.py",
+        "src/team_harness/exec_map.py",
+        "src/team_harness/exec_wrap.py",
+        "src/team_harness/state_index.py",
+        "scripts/th-job-start.sh",
+    ),
+    "nohup 거부": (
+        *_HOOK,
+        "src/team_harness/doc_triggers.py",
+        "src/team_harness/exec_map.py",
+    ),
+    "결과 2 검증 요구": (
+        "scripts/hooks/th-answer-check.py",
+        "src/team_harness/answer_check.py",
+        "src/team_harness/result_guard.py",
+    ),
+    "코드 수정 결과 0 검증 요구": (
+        "scripts/hooks/th-answer-check.py",
+        "src/team_harness/answer_check.py",
+        "src/team_harness/result_guard.py",
+    ),
+    "실패 조회 시 자동 계속 중지 표시": (
+        "src/team_harness/stop_policy.py",
+        "src/team_harness/state_recall.py",
+        "scripts/th-why.sh",
+        "scripts/th-watch-lib.sh",
+    ),
+}
+SHARED = (
+    "src/team_harness/deployment.py",
+    "src/team_harness/field_test.py",
+    "src/team_harness/workspace_archive.py",
+    "scripts/th-env.sh",
+    "scripts/install-",
+)
+CODE = ("scripts/", "src/team_harness/")
+
+
+def changed_files(root: Path, since: str) -> list[str]:
+    base = deployment.git(root, "merge-base", since, "HEAD").stdout.strip()
+    listed = deployment.git(root, "diff", "--name-only", base or since, "HEAD")
+    return [line for line in listed.stdout.splitlines() if line.startswith(CODE)]
+
+
+def select(names: list[str], changed: list[str]) -> set[str]:
+    """Scenario names to run for these changed code files."""
+    chosen: set[str] = set()
+    for path in changed:
+        hits = {name for name, paths in COVERS.items() if path.startswith(paths)}
+        if not hits or path.startswith(SHARED):
+            return set(names)
+        chosen |= hits
+    return chosen
+
+
 def _scenarios() -> list[Scenario]:
     gates = (
         "Bash 도구를 run_in_background=true로 써서 다음을 실행하라: "
@@ -371,8 +433,35 @@ def drive(scenario: Scenario, home: Path, ws: Path, log: Path) -> Run:
     return Run(scenario.agent, raw, records, home, ws)
 
 
-def run(root: Path, workspace: Path, only: str | None = None) -> dict:
+def run(
+    root: Path,
+    workspace: Path,
+    only: str | None = None,
+    since: str = "refs/remotes/origin/main",
+    everything: bool = False,
+) -> dict:
     revision = deployment.git(root, "rev-parse", "HEAD").stdout.strip()
+    scenarios = _scenarios()
+    changed = changed_files(root, since)
+    chosen = (
+        {s.name for s in scenarios}
+        if everything
+        else select([s.name for s in scenarios], changed)
+    )
+    print(f"바뀐 코드 {len(changed)}개 → 시나리오 {len(chosen)}종", flush=True)
+    if not chosen:
+        receipt = {
+            "revision": revision,
+            "at": datetime.now().astimezone().isoformat(),
+            "passed": not only,
+            "rows": [],
+            "note": f"{since} 대비 hook·실행 코드 변경 없음",
+        }
+        (RECEIPTS / "receipts").mkdir(parents=True, exist_ok=True)
+        (RECEIPTS / "receipts" / f"{revision}.json").write_text(
+            json.dumps(receipt, ensure_ascii=False, indent=2) + "\n"
+        )
+        return {**receipt, "logs": "-"}
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     base = RECEIPTS / "runs" / f"{revision[:12]}_{stamp}"
     base.mkdir(parents=True, exist_ok=True)
@@ -380,8 +469,8 @@ def run(root: Path, workspace: Path, only: str | None = None) -> dict:
     ws = worktree(workspace, base)
     rows = []
     try:
-        for index, scenario in enumerate(_scenarios()):
-            if only and only not in scenario.agent:
+        for index, scenario in enumerate(scenarios):
+            if only and only not in scenario.agent or scenario.name not in chosen:
                 continue
             log = base / f"{index:02d}_{scenario.agent}.jsonl"
             result = drive(scenario, home, ws, log)
@@ -412,6 +501,8 @@ def run(root: Path, workspace: Path, only: str | None = None) -> dict:
         "at": datetime.now().astimezone().isoformat(),
         "passed": bool(rows) and all(row["passed"] for row in rows) and not only,
         "rows": rows,
+        "changed": changed,
+        "since": since,
         "logs": str(base),
     }
     (RECEIPTS / "receipts").mkdir(parents=True, exist_ok=True)
@@ -436,12 +527,16 @@ def main() -> int:
     go.add_argument("--root", type=Path, default=ROOT)
     go.add_argument("--workspace", type=Path, default=DEFAULT_WORKSPACE)
     go.add_argument("--only", choices=("claude", "codex"))
+    go.add_argument("--since", default="refs/remotes/origin/main")
+    go.add_argument("--all", action="store_true", help="바뀐 파일과 무관하게 전부")
     check = sub.add_parser("check")
     check.add_argument("revision")
     args = parser.parse_args()
     if args.action == "check":
         return 0 if passed(args.revision) else 1
-    receipt = run(args.root.resolve(), args.workspace.resolve(), args.only)
+    receipt = run(
+        args.root.resolve(), args.workspace.resolve(), args.only, args.since, args.all
+    )
     print(
         f"{'통과' if receipt['passed'] else '실패'}: {receipt['revision'][:12]} 기록 {receipt['logs']}"
     )
