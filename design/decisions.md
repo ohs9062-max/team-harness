@@ -684,6 +684,8 @@ Codex의 sleep_tool과 multi_agent 기능을 끄고 PreToolUse/PostToolUse 가�
 
 2026-10-30 개정: DONE의 작업서 검수 명령이 통과하면 보조 검수 실패로 자동 계속하지 않으며, 생존 PID에 따른 일시적 상태 실패는 종료 후 재검수하고, 동일 DONE과 산출물의 중복 재실행을 막으며 검수 실패 근거를 사건에 남긴다.
 
+2026-12-09 개정(robot3 실측): 코디네이터(TH_ROLE=worker·TH_JOB_TASK·TH_WORKER_OUTPUT_DIR가 없는 호출)가 FAILED·DONE 뒤에 `th-why.sh <작업폴더>`를 실행하면 작업 폴더에 `.th_taken_over`를 남기고, 그 시각이 마지막 FAILED·DONE보다 늦으면 자동 계속하지 않고 "자동 계속 중지 — 코디네이터가 실패를 조회해 이어받음" 사건을 한 번 남긴다. robot3 disk_audit·disk_audit2는 코디네이터가 조회하고 대체 작업을 시작한 뒤에도 각각 2회 재실행됐다. 과거 재실행 53회 대입에서 바뀌는 것은 이 2회뿐이다. th-why는 셸 스크립트라 Claude·Codex·agy·터미널 어디서 불러도 같은 경로를 지난다. 알려진 한계: th-why 없이 STATUS·FAILED를 직접 읽고 이어받은 경우는 알 수 없다.
+
 ## TH-D45. 워크스페이스 문서 이관
 
 오래된 작업 기록은 삭제하지 않고 이관한다. 불확실한 커서, 작업 상태 또는 워크트리는 보존한다.

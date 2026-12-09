@@ -121,6 +121,58 @@ def test_auto_continue_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert "## 자동 계속 (2차)" in (tmp_path / "task.md").read_text()
 
 
+def test_coordinator_lookup_stops_auto_continue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # robot3 2026-12-09: relaunched twice after the coordinator took over.
+    (tmp_path / "task.md").write_text("kind: code\n")
+    (tmp_path / "FAILED").write_text("미완료: 규칙상 읽기 금지")
+    calls: list[int] = []
+    monkeypatch.setattr(stop_policy, "launch_arguments", lambda *args: ["t", "codex"])
+    monkeypatch.setattr(
+        stop_policy, "relaunch_worker", lambda *args, **kwargs: calls.append(1)
+    )
+    for key in ("TH_ROLE", "TH_JOB_TASK", "TH_WORKER_OUTPUT_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("TH_ROLE", "worker")
+    stop_policy.note_taken_over(str(tmp_path))
+    assert not (tmp_path / stop_policy.TAKEN_OVER).exists()
+    monkeypatch.delenv("TH_ROLE")
+    stop_policy.note_taken_over(str(tmp_path))
+    assert "코디네이터" in stop_policy.continue_stopped_task(
+        tmp_path, tmp_path, tmp_path
+    )
+    assert calls == []
+    # A later stop (after the lookup) is a new failure and continues as before.
+    os.utime(tmp_path / stop_policy.TAKEN_OVER, (1, 1))
+    (tmp_path / "FAILED").write_text("미완료: 다른 이유")
+    assert "자동 계속(" in stop_policy.continue_stopped_task(
+        tmp_path, tmp_path, tmp_path
+    )
+    assert calls == [1]
+
+
+def test_th_why_marks_takeover(tmp_path: Path) -> None:
+    (tmp_path / "FAILED").write_text("x")
+    script = Path(__file__).resolve().parents[2] / "scripts/th-why.sh"
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("TH_ROLE", "TH_JOB_TASK", "TH_WORKER_OUTPUT_DIR")
+    }
+    env["HOME"] = str(tmp_path / "home")
+    subprocess.run(
+        ["bash", str(script), str(tmp_path)], env=env, capture_output=True, timeout=60
+    )
+    assert stop_policy.taken_over(tmp_path)
+    subprocess.run(
+        ["bash", str(script), str(tmp_path)],
+        env={**env, "TH_ROLE": "worker"},
+        capture_output=True,
+        timeout=60,
+    )
+
+
 def test_killed_is_excluded(tmp_path: Path) -> None:
     (tmp_path / "FAILED").write_text("INCOMPLETE")
     (tmp_path / "KILLED").touch()

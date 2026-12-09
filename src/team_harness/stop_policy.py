@@ -248,6 +248,37 @@ def _eligible_signature(task: Path, watch_dir: Path) -> str | None:
     return signature
 
 
+TAKEN_OVER = ".th_taken_over"
+
+
+def taken_over(task: Path) -> bool:
+    """A coordinator looked this stop up after it happened (th-why)."""
+    seen = task / TAKEN_OVER
+    stops = [task / name for name in ("FAILED", "DONE") if (task / name).is_file()]
+    try:
+        return bool(stops) and seen.stat().st_mtime_ns >= max(
+            stop.stat().st_mtime_ns for stop in stops
+        )
+    except OSError:
+        return False
+
+
+def note_taken_over(target: str) -> None:
+    """Record a coordinator's lookup so the watcher does not relaunch the worker."""
+    import os
+
+    if os.environ.get("TH_ROLE") == "worker" or any(
+        os.environ.get(key) for key in ("TH_JOB_TASK", "TH_WORKER_OUTPUT_DIR")
+    ):
+        return
+    task = Path(target).expanduser()
+    if (task / "FAILED").is_file() or (task / "DONE").is_file():
+        try:
+            (task / TAKEN_OVER).touch()
+        except OSError:
+            pass
+
+
 def continue_stopped_task(task: Path, watch_dir: Path, owner: Path) -> str:
     """Continue a stopped th-launch task, returning an event description if needed."""
     lock_path = task / ".auto_continue.lock"
@@ -276,6 +307,8 @@ def continue_stopped_task(task: Path, watch_dir: Path, owner: Path) -> str:
         signature = _eligible_signature(task, watch_dir)
         if signature is None:
             return ""
+        if taken_over(task):
+            return "자동 계속 중지 — 코디네이터가 실패를 조회해 이어받음 (th-why)"
         task_file = task / "task.md"
         try:
             text = task_file.read_text(encoding="utf-8")

@@ -682,14 +682,14 @@ inspect_task_event() {
       rm -f "$marker.settled"
       continue_event=$(th_python -m team_harness.stop_policy "$task" "$watch_dir" "$owner") || continue_event=""
       if [[ -n $continue_event ]]; then
-        [[ $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 실패* ]] && touch "$marker.auto_continue"
+        [[ $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 중지* || $continue_event == 자동\ 계속\ 실패* ]] && touch "$marker.auto_continue"
         if [[ $continue_event == 자동\ 계속\ 실패* ]]; then
           watch_failure_once "$task" "자동 계속" "$continue_event" "$callback_fn" "$owner" "$continue_event"
         else
           "$callback_fn" "$task" "자동 계속" "$continue_event" "-" "$owner"
         fi
       fi
-      if [[ ( -z $ctx_event || $ctx_event == none ) && ! -e $task/context_exit_requested.json ]] && [[ -f $marker.settled || $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 실패* ]]; then
+      if [[ ( -z $ctx_event || $ctx_event == none ) && ! -e $task/context_exit_requested.json ]] && [[ -f $marker.settled || $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 중지* || $continue_event == 자동\ 계속\ 실패* ]]; then
         after_signature=$(watch_task_signature "$task")
         if [[ -n $before_signature && $before_signature == "$after_signature" ]]; then
           printf '%s\n' "$after_signature" > "$marker.settled"
@@ -735,14 +735,14 @@ inspect_task_event() {
       rm -f "$marker.settled"
       continue_event=$(th_python -m team_harness.stop_policy "$task" "$watch_dir" "$owner") || continue_event=""
       if [[ -n $continue_event ]]; then
-        [[ $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 실패* ]] && touch "$marker.auto_continue"
+        [[ $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 중지* || $continue_event == 자동\ 계속\ 실패* ]] && touch "$marker.auto_continue"
         if [[ $continue_event == 자동\ 계속\ 실패* ]]; then
           watch_failure_once "$task" "자동 계속" "$continue_event" "$callback_fn" "$owner" "$continue_event"
         else
           "$callback_fn" "$task" "자동 계속" "$continue_event" "-" "$owner"
         fi
       fi
-      if [[ ( -z $ctx_event || $ctx_event == none ) && ! -e $task/context_exit_requested.json ]] && [[ -f $marker.settled || $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 실패* ]]; then
+      if [[ ( -z $ctx_event || $ctx_event == none ) && ! -e $task/context_exit_requested.json ]] && [[ -f $marker.settled || $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 중지* || $continue_event == 자동\ 계속\ 실패* ]]; then
         after_signature=$(watch_task_signature "$task")
         if [[ -n $before_signature && $before_signature == "$after_signature" ]]; then
           printf '%s\n' "$after_signature" > "$marker.settled"

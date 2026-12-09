@@ -891,6 +891,9 @@ def main() -> None:
                 print(f"결정: {text}")
     else:
         print(why(sys.argv[1]))
+        from team_harness.stop_policy import note_taken_over
+
+        note_taken_over(sys.argv[1])
 
 
 if __name__ == "__main__":
