@@ -181,3 +181,39 @@ def test_background_tool_really_runs_through_th(tmp_path: Path) -> None:
     (task,) = (tmp_path / "watch/claude-jobs").iterdir()
     assert (task / "exit_code").read_text().strip() == "1"
     assert (task / "FAILED").is_file()
+
+
+def test_launch_without_waiter_is_sent_back(tmp_path: Path) -> None:
+    # robot3: 51 of 70 launches since 11-25 ran with no inbox waiter.
+    def post(stderr: str, *args: str) -> str:
+        payload = {
+            "hook_event_name": "PostToolUse",
+            "session_id": "s",
+            "tool_use_id": "t",
+            "cwd": str(tmp_path),
+            "tool_name": "Bash",
+            "tool_input": {"command": "th-launch.sh /w codex /r"},
+            "tool_response": {"stdout": "", "stderr": stderr},
+        }
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TH_")}
+        return subprocess.run(
+            [sys.executable, str(HOOK), *args],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            check=True,
+            env={
+                **env,
+                "TH_WATCH_DIR": str(tmp_path / "watch"),
+                "TH_HARNESS_SRC": str(ROOT / "src"),
+            },
+        ).stdout
+
+    warning = "[th-launch] 경고: /home/x/my proj 코디네이터 inbox 대기 없음 — 사건이 전달되지 않을 수 있음"
+    output = json.loads(
+        post("[th-launch] 경고: /home/x/proj 코디네이터 inbox 대기 없음 — 사건이")
+    )
+    assert output["decision"] == "block"
+    assert "cd /home/x/proj && th-inbox-wait.sh" in output["reason"]
+    assert post("started worker") == ""
+    assert "block" not in post(warning, "--agy")

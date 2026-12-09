@@ -93,6 +93,21 @@ USE_TH_WAIT = (
 )
 
 
+WAITER_WARNING = re.compile(r"\[th-launch\] 경고: (\S+) 코디네이터 inbox 대기 없음")
+
+
+def waiter_nudge(payload):
+    """th-launch already detects a coordinator without an inbox waiter; act on it."""
+    response = json.dumps(payload.get("tool_response", ""), ensure_ascii=False)
+    match = WAITER_WARNING.search(response)
+    if not match:
+        return None
+    return (
+        "th-launch가 이 세션의 inbox 대기를 찾지 못했습니다. 이대로면 워커 완료·실패 사건이 "
+        "다음 사용자 메시지 전까지 전달되지 않습니다. 지금 아래 명령을 run_in_background로 "
+        f"한 번 실행하세요.\ncd {shlex.quote(match.group(1))} && th-inbox-wait.sh"
+    )
+
 def main(payload, codex=False, agy=False):
     from team_harness.proc_observer import has_ancestor_command
 
@@ -279,6 +294,10 @@ def main(payload, codex=False, agy=False):
             output["additionalContext"] = "\n".join(warnings)
         print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
     elif event_name in ("PostToolUse", "PostToolUseFailure"):
+        nudge = waiter_nudge(payload)
+        if nudge and not agy:
+            print(json.dumps({"decision": "block", "reason": nudge}, ensure_ascii=False))
+            return
         state = state_path(payload)
         if codex and not state.exists():
             try:

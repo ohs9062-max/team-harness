@@ -622,6 +622,8 @@ Claude와 Codex가 함께 실행될 때 Codex waiter가 Claude가 띄운 작업�
 기존 run 상태로 진행·완료를 확인한다. 상세 계약과 적용 경로는 `design/designs/inbox-session-routing.md`에 둔다.
 
 
+2026-12-09 보완(robot3 실측: 11-25 이후 워커 실행 70회 중 51회가 대기 없이 실행): th-launch가 이미 출력하는 "코디네이터 inbox 대기 없음" 경고를 Claude·Codex PostToolUse hook이 도구 출력에서 찾으면 `decision: block`으로 되돌려 `cd <작업공간> && th-inbox-wait.sh`를 백그라운드로 실행하게 한다. 대기 판정은 th-launch의 기존 판정을 그대로 쓴다. 알려진 한계: 경고는 Codex 세션과 agy에서는 내지 않으며, 공백이 든 작업공간 경로는 첫 공백까지만 안내한다. 코디네이터가 안내를 무시하면 다음 실행 때 다시 안내할 뿐 막지는 않는다.
+
 ## TH-D42 — Destructive-command guard and worker failure rule
 
 A Claude Code PreToolUse Bash hook guards destructive coordinator commands, while workers bypass it. It fails open on errors and records detections in the watch directory. Registration and testing in Claude settings are performed separately by the coordinator. Worker instructions distinguish correctable mechanical errors and known fixes from genuine failure conditions, and require conservative decisions.
