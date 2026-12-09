@@ -294,53 +294,59 @@ def main(payload, codex=False, agy=False):
             output["additionalContext"] = "\n".join(warnings)
         print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
     elif event_name in ("PostToolUse", "PostToolUseFailure"):
-        nudge = waiter_nudge(payload)
-        if nudge and not agy:
-            print(json.dumps({"decision": "block", "reason": nudge}, ensure_ascii=False))
-            return
-        state = state_path(payload)
-        if codex and not state.exists():
-            try:
-                parts = shlex.split(payload.get("tool_input", {}).get("command", ""))
-                index = parts.index("--execute")
-                runner = Path(parts[index - 1])
-                task = Path(parts[index + 1]).resolve()
-                if (
-                    runner.name == "th-exec-pipeline.py"
-                    and task.parent == (watch_dir() / "claude-jobs").resolve()
-                ):
-                    state = task / ".th_exec_event.json"
-            except (ValueError, IndexError):
-                return
+        # Close the wrapped job first: a nudge must never skip its ledger.
+        messages = post_tool(payload, codex, agy, event_name)
+        nudge = None if agy else waiter_nudge(payload)
+        if nudge:
+            reason = "\n".join([nudge, *messages])
+            print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
+        elif messages:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse" if codex else event_name, "additionalContext": "\n".join(messages)}}, ensure_ascii=False))
+
+
+def post_tool(payload, codex, agy, event_name):
+    """Close a wrapped job's event; return failure-recall messages."""
+    state = state_path(payload)
+    if codex and not state.exists():
         try:
-            state_file = state.open()
-        except FileNotFoundError:
-            if agy:
-                print("{}")
-            return
-        with state_file:
-            fcntl.flock(state_file, fcntl.LOCK_EX)
-            if not state.exists():
-                if agy:
-                    print("{}")
-                return
-            event = ExecEvent(**json.load(state_file))
-            task = Path(event.task)
-            try:
-                event.exit_code = int((task / "exit_code").read_text().strip())
-            except (OSError, ValueError):
-                event.exit_code = None
-            event.ended_at = datetime.now(UTC).isoformat()
-            event.message = str(payload.get("tool_response", payload.get("error", "")))[:4096]
-            event.output_paths = [str(task / "logs/job.log")]
-            results = run_post(event)
-            state.unlink()
+            parts = shlex.split(payload.get("tool_input", {}).get("command", ""))
+            index = parts.index("--execute")
+            runner = Path(parts[index - 1])
+            task = Path(parts[index + 1]).resolve()
+            if (
+                runner.name == "th-exec-pipeline.py"
+                and task.parent == (watch_dir() / "claude-jobs").resolve()
+            ):
+                state = task / ".th_exec_event.json"
+        except (ValueError, IndexError):
+            return []
+    try:
+        state_file = state.open()
+    except FileNotFoundError:
         if agy:
             print("{}")
-        else:
-            messages = [r.message for r in (results or []) if r.name == "failure_recall" and r.message]
-            if messages:
-                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse" if codex else event_name, "additionalContext": "\n".join(messages)}}, ensure_ascii=False))
+        return []
+    with state_file:
+        fcntl.flock(state_file, fcntl.LOCK_EX)
+        if not state.exists():
+            if agy:
+                print("{}")
+            return []
+        event = ExecEvent(**json.load(state_file))
+        task = Path(event.task)
+        try:
+            event.exit_code = int((task / "exit_code").read_text().strip())
+        except (OSError, ValueError):
+            event.exit_code = None
+        event.ended_at = datetime.now(UTC).isoformat()
+        event.message = str(payload.get("tool_response", payload.get("error", "")))[:4096]
+        event.output_paths = [str(task / "logs/job.log")]
+        results = run_post(event)
+        state.unlink()
+    if agy:
+        print("{}")
+        return []
+    return [r.message for r in (results or []) if r.name == "failure_recall" and r.message]
 
 
 def execute(task, command, owner=None, session=None, event_json=None):

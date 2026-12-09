@@ -207,3 +207,44 @@ def test_agy_state_removed_after_lock(
         {"hookEventName": "PostToolUse", "toolCall": {"name": "run_command"}}, agy=True
     )
     assert capsys.readouterr().out.strip() == "{}"
+
+
+def test_waiter_nudge_keeps_wrapped_job_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Verifier counterexample (2026-12-09): a wrapped th-launch printed the
+    # waiter warning and the nudge returned before the job's post record.
+    path = Path(__file__).resolve().parents[2] / "scripts/hooks/th-exec-pipeline.py"
+    spec = importlib.util.spec_from_file_location("waiter_hook", path)
+    assert spec and spec.loader
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path))
+    monkeypatch.delenv("TH_ROLE", raising=False)
+    monkeypatch.setattr(
+        "team_harness.proc_observer.has_ancestor_command", lambda *a, **kw: False
+    )
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "python train.py"},
+        "session_id": "s",
+        "tool_use_id": "t",
+        "cwd": str(tmp_path),
+    }
+    hook.main(payload)
+    capsys.readouterr()
+    state = hook.state_path(payload)
+    assert state.exists()
+    seen = []
+    monkeypatch.setattr(hook, "run_post", lambda event: seen.append(event))
+    warning = (
+        "[th-launch] 경고: /w 코디네이터 inbox 대기 없음 — 사건이 전달되지 않을 수 있음"
+    )
+    payload.update(
+        hook_event_name="PostToolUse", tool_response={"stdout": "", "stderr": warning}
+    )
+    hook.main(payload)
+    output = json.loads(capsys.readouterr().out)
+    assert len(seen) == 1 and not state.exists()
+    assert output["decision"] == "block" and "th-inbox-wait.sh" in output["reason"]
