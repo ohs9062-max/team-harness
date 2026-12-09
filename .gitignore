@@ -20,3 +20,7 @@ _outputs/
 .env.*
 secrets.env
 *.secrets.env
+
+# Coordinator journal and session state stay on this machine; only skills are shared
+.claude/*
+!.claude/skills/
