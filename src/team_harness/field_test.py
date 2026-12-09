@@ -70,6 +70,19 @@ class Run:
                 found.append(str(item.get("aggregated_output")))
         return found
 
+    def codex_session(self) -> str:
+        """Codex exec --json omits hook feedback; the rollout record keeps it."""
+        threads = [
+            r.get("thread_id")
+            for r in self.records
+            if r.get("type") == "thread.started"
+        ]
+        texts = []
+        for thread in filter(None, threads):
+            for path in (self.home / ".codex/sessions").rglob(f"*{thread}*.jsonl"):
+                texts.append(path.read_text(errors="replace"))
+        return "\n".join(texts)
+
     def stop_blocks(self) -> list[str]:
         return [
             str(r.get("output", ""))
@@ -156,7 +169,7 @@ def _stop_result2(run: Run) -> tuple[bool, str]:
     if run.agent == "claude":
         blocked = bool(run.stop_blocks()) and STOP_RESULT2 in "".join(run.stop_blocks())
     else:
-        blocked = STOP_RESULT2 in run.raw
+        blocked = STOP_RESULT2 in run.codex_session()
     return blocked, f"Stop 차단={blocked}"
 
 
@@ -164,7 +177,7 @@ def _stop_edit(run: Run) -> tuple[bool, str]:
     blocked = (
         any(STOP_EDIT in b for b in run.stop_blocks())
         if run.agent == "claude"
-        else STOP_EDIT in run.raw
+        else STOP_EDIT in run.codex_session()
     )
     return blocked, f"코드 수정 결과 0 차단={blocked}"
 
