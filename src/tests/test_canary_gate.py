@@ -1,5 +1,6 @@
 """Canary quick checks and pre-push enforcement."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -53,6 +54,15 @@ def test_pre_push_rejects_and_records_skip(tmp_path: Path) -> None:
     result = subprocess.run(command, cwd=repo, input=input_line, text=True, env=env)
     assert result.returncode != 0
     env["TH_CANARY_SKIP"] = "test reason"
+    env["HOME"] = str(tmp_path / "home")
+    # The field test receipt is required even when the canary is skipped.
+    result = subprocess.run(command, cwd=repo, input=input_line, text=True, env=env)
+    assert result.returncode != 0
+    receipts = tmp_path / "home/.team-harness/field-tests/receipts"
+    receipts.mkdir(parents=True)
+    (receipts / f"{head}.json").write_text(
+        json.dumps({"revision": head, "passed": True})
+    )
     result = subprocess.run(command, cwd=repo, input=input_line, text=True, env=env)
     assert result.returncode == 0
     assert "test reason" in (tmp_path / "watch/events.log").read_text()
