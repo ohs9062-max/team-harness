@@ -43,6 +43,7 @@ _SOURCE = re.compile(r"\.(?:py|sh|js|ts|tsx|mjs|go|rs|c|cc|cpp|h|java|kt|rb|toml
 _SCRATCH = re.compile(
     r"(?:^|/)(?:experiments|outputs|_outputs|scratchpad|생성물|dataset\w*)/"
 )
+_JS_COMMAND = re.compile(r'\b(?:cmd|command)\s*:\s*"((?:[^"\\]|\\.)*)"')
 _SHELL_WRITE = re.compile(
     r"(?:>\s*|\btee\s+(?:-a\s+)?|sed\s+-i\S*\s+(?:'[^']*'|\"[^\"]*\"|\S+)\s+"
     r"|open\(\s*['\"])([~/.\w][^\s'\";|&)<>]*)"
@@ -133,6 +134,17 @@ def facts_of(lines: list[str]) -> dict:
             if isinstance(given, dict) and name in ("Edit", "Write", "MultiEdit"):
                 found.append(str(given.get("file_path", "")))
             command = given.get("command", body) if isinstance(given, dict) else body
+            if isinstance(given, str):
+                # Codex code mode wraps commands in JS string literals; decode
+                # them so "\\n" separates commands instead of ending a path.
+                literals = []
+                for literal in _JS_COMMAND.findall(given):
+                    try:
+                        literals.append(json.loads(f'"{literal}"'))
+                    except ValueError:
+                        literals.append(literal)
+                if literals:
+                    command = "\n".join(literals)
             found += _PATCH.findall(body)
             # Follow `cd /abs`; after `cd $VAR` relative names are unknowable.
             text = str(command)

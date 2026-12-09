@@ -262,3 +262,27 @@ def test_non_result_forms(line: str) -> None:
 
 def test_report_result_format_remains_strict() -> None:
     assert result_code("결과: 0 (설명)") == 1
+
+
+def test_codex_code_mode_multiline_edit(tmp_path):
+    """Codex code mode sends commands as JS string literals with escaped newlines.
+
+    2026-12-09 field test: `echo … >> src/x.py\nif …` hid the edit, so a
+    `결과: 0` after a code change passed the check.
+    """
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    target = repo / "src" / "a.py"
+    target.write_text("x\n")
+    command = f"echo '# t' >> {target}\nif [ \"$X\" != y ]; then echo hi; fi"
+    call = "const r = await tools.exec_command({cmd:" + json.dumps(command) + "});"
+    line = json.dumps(
+        {
+            "type": "response_item",
+            "payload": {"type": "custom_tool_call", "name": "exec", "input": call},
+        }
+    )
+    facts = facts_of([line])
+    assert facts["edited"] == [str(target)]
+    assert check("결과: 0\n고쳤습니다", facts)
