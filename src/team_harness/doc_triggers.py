@@ -21,6 +21,16 @@ _NO_MAP = (
 _QUERIES = {"status", "--status", "stop", "--stop", "help", "--help", "-h"}
 _VIEWERS = {"xdg-open", "eog", "feh"}
 _READERS = {"cat", "head", "tail", "nl", "sed", "less", "more", "bat"}
+# Waiting for existing work or looking at it does not start any.
+_IDLE = {
+    *_READERS,
+    *_VIEWERS,
+    *("[", "[[", "test", "true", "false", ":", "for", "done", "fi", "break", "exit"),
+    *("sleep", "wait", "echo", "printf", "date", "cd", "grep", "rg", "ls", "pgrep"),
+    *("ps", "kill", "wc", "cut", "tr", "sort", "uniq", "awk", "jq", "stat", "df"),
+    *("du", "free", "nvidia-smi", "mkdir", "touch", "export", "set", "seq", "}"),
+    *("inotifywait", "read"),
+}
 
 
 def parse_map(project_dir: str | Path) -> list[tuple[str, str, list[str]]]:
@@ -232,9 +242,6 @@ def long_job(
     command: str, directory: str | Path = ".", *, background: bool = False
 ) -> bool:
     """Tell whether a command starts detached work, whatever the script is called."""
-    # Waiting for existing work in the background does not start any.
-    if re.search(r"\b(?:until|while)\b|th-inbox-wait|^\s*sleep\b", command):
-        background = False
     for segment in _segments(command):
         argv, detached = _program(segment)
         if not argv:
@@ -253,20 +260,10 @@ def long_job(
             name = Path(script).name
         if name in ("th-job-start.sh", "th-job-start"):
             return True
-        if name.startswith("th-") or name in ("sleep", "wait", "echo", "printf"):
+        if name.startswith("th-") or name in _IDLE:
             continue
         if detached or background:
-            if name not in (
-                *_READERS,
-                *_VIEWERS,
-                "cd",
-                "grep",
-                "rg",
-                "ls",
-                "pgrep",
-                "ps",
-            ):
-                return True
+            return True
         # `resume.sh status` asks about work that the same script could start.
         if script.endswith(".sh") and not _QUERIES.intersection(argv[1:]):
             path = Path(directory) / Path(script).expanduser()
@@ -280,6 +277,44 @@ def long_job(
             ):
                 return True
     return False
+
+
+def untracked(
+    command: str, directory: str | Path = ".", *, background: bool = False
+) -> str | None:
+    """Name how a command would leave work running outside th, if it does.
+
+    "detached" work outlives its shell, so wrapping the shell cannot follow it.
+    "background" work ends with its shell and can be wrapped as a whole.
+    """
+    programs = [_program(segment) for segment in _segments(command)]
+    # `a & b & wait` keeps its children, so nothing is left behind.
+    waits = any(argv and argv[0] == "wait" for argv, _ in programs)
+    found = None
+    for argv, detached in programs:
+        if not argv:
+            continue
+        name = Path(argv[0]).name
+        if name in ("bash", "sh", "zsh"):
+            operands = [x for x in argv[1:] if not x.startswith("-")]
+            if operands and any(re.fullmatch(r"-\w*c", x) for x in argv[1:]):
+                inner = untracked(operands[0], directory, background=background)
+                if inner == "detached":
+                    return inner
+            if operands:
+                name = Path(operands[0]).name
+        if name.startswith("th-"):
+            # The launcher registers its own work; wrapping it would hide that.
+            background = False
+            found = None
+            continue
+        if name in _IDLE:
+            continue
+        if detached and not waits:
+            return "detached"
+        if background:
+            found = "background"
+    return found
 
 
 def note_reads(project_dir: str | Path, command: str, session: str) -> None:

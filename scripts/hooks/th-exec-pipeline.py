@@ -16,7 +16,7 @@ sys.path.insert(
     0,
     os.environ.get("TH_HARNESS_SRC", str(Path(__file__).resolve().parents[2] / "src")),
 )
-from team_harness.doc_triggers import events, gate, note_reads, reminders
+from team_harness.doc_triggers import events, gate, note_reads, reminders, untracked
 from team_harness.exec_map import classify
 from team_harness.exec_map import split_background
 from team_harness.exec_pipeline import ExecEvent
@@ -24,6 +24,8 @@ from team_harness.exec_pipeline import run_post
 from team_harness.exec_pipeline import run_pre
 from team_harness.exec_wrap import execute as execute_shared
 from team_harness.exec_wrap import initialize_task
+from team_harness.failure_gate import gate as failure_gate
+from team_harness.failure_gate import note_lookups
 from team_harness.workspace_archive import watch_dir
 
 
@@ -76,6 +78,14 @@ def deny(reason, agy=False):
     print(json.dumps(output, ensure_ascii=False))
 
 
+USE_TH = (
+    "nohup·setsid·&로 떼어 낸 작업은 th가 완료와 실패를 알 수 없어 시작하지 않았습니다. "
+    "nohup·setsid·&를 빼고 작업 폴더를 정해 아래처럼 다시 실행하세요. "
+    "로그, 종료 확인, 완료 알림은 th가 맡습니다.\n"
+    "mkdir -p <작업폴더 절대경로> && th-job-start.sh <작업폴더 절대경로> -- <명령>"
+)
+
+
 def main(payload, codex=False, agy=False):
     from team_harness.proc_observer import has_ancestor_command
 
@@ -95,6 +105,7 @@ def main(payload, codex=False, agy=False):
         return
     tool = payload.get("tool_name")
     notices = []
+    loose = None
     if event_name == "PreToolUse" and tool in ("Bash", "Write", "Edit"):
         inputs = payload.get("tool_input", {})
         command = inputs.get("command", "")
@@ -110,10 +121,20 @@ def main(payload, codex=False, agy=False):
                 agent="agy" if agy else "codex" if codex else "claude",
                 background=background,
             )
+            if os.environ.get("TH_INTERCEPT") != "0":
+                loose = untracked(command, cwd, background=background)
+            body, trailing = split_background(command)
+            if loose == "detached" and trailing and classify(command) and not untracked(body, cwd):
+                loose = None  # `python train.py &` is wrapped whole below.
+            if not refusal and loose == "detached":
+                refusal = USE_TH
+            if not refusal:
+                refusal = failure_gate(cwd, command, session, background=background)
             if refusal:
                 deny(refusal, agy)
                 return
             note_reads(cwd, command, session)
+            note_lookups(cwd, command, session)
         triggered = events(command, path, cwd, background=background)
         if (
             path
@@ -133,19 +154,19 @@ def main(payload, codex=False, agy=False):
                     path,
                 )
             )
-        if tool != "Bash" or not classify(command):
+        if tool != "Bash" or not (classify(command) or loose):
             emit_notices(notices, agy)
             return
     if tool != "Bash":
         return
     if event_name == "PreToolUse":
-        kind = classify(command)
+        kind = classify(command) or loose
         event = ExecEvent(
-            tool="agy" if agy else shlex.split(command)[0],
+            tool="agy" if agy else "bash" if loose else shlex.split(command)[0],
             role=os.environ.get("TH_ROLE", ""),
             session=payload.get("session_id", ""),
             cwd=payload.get("cwd", os.getcwd()),
-            argv=shlex.split(command),
+            argv=["bash", "-c", command] if loose else shlex.split(command),
             route="agy_hook" if agy else "claude_hook",
             context={"kind": kind},
         )

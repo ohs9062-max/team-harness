@@ -1054,3 +1054,31 @@ adopt는 보존된 검증과 현재 검증에서 실행 실패가 아닌 검증�
 | th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | git hook | th 밖(직접 실행) |
 |---|---|---|---|---|---|---|---|---|---|
 | 등록 후 watchd 검수 (`scripts/th-watch-lib.sh:613`, `src/team_harness/worker_digest.py:755`) | digest 및 stop_policy 공통 verify (`src/team_harness/worker_digest.py:755`, `src/team_harness/stop_policy.py:110`, `:122`) | 내장 실행 저널 자체는 verify 미사용 (`src/team_harness/cli.py:617`); spawner 워커는 별도 관찰 검수 | mode C spawner 종료 post → 관찰 검수 (`src/team_harness/protocol/mode_c.py:437`, `src/team_harness/agents/spawner.py:331`, `src/team_harness/launch_pipeline.py:52`) | agent_tools spawner 종료 post → 관찰 검수 (`src/team_harness/tools/agent_tools.py:1477`, `src/team_harness/agents/spawner.py:331`) | 등록된 `path_shim` post는 watchd 처리 (`src/team_harness/launch_shim.py:205`, `:226`, `src/team_harness/exec_pipeline.py:379`) | 등록된 `claude_hook` post는 watchd 처리 (`scripts/hooks/th-exec-pipeline.py:133`, `:263`, `src/team_harness/exec_pipeline.py:379`); 관찰 종료 사건은 공통 post (`src/team_harness/observation_events.py:305`) | 관찰 종료 사건의 post → 관찰 검수 (`src/team_harness/observation_events.py:305`, `src/team_harness/exec_pipeline.py:382`) | 제외 (`src/team_harness/exec_pipeline.py:377`) | `bash scripts/th-verify.sh <폴더>` → 공통 verify (`scripts/th-verify.sh:9`, `src/team_harness/worker_digest.py:806`) |
+
+## TH-D71. 최근 실패를 조회하기 전에는 긴 작업을 시작하지 않는다 (R16)
+
+공통 파이프라인의 실행 전 단계는 관찰 전용이라 11-26~12-09 동안 실행을 막은 적이 없고, 반복 실패는 프롬프트 해시로만 세어 일반 스크립트를 보지 못했다. robot3는 실패한 작업을 `final_job`, `final_job2`처럼 새 폴더로 다시 돌려 폴더 일치로도 잡히지 않았다. 그래서 전역 hook이 긴 작업(TH-D64와 같은 `long_job` 판정) 전에 같은 프로젝트의 24시간 안 `FAILED` 중 최근 3건을 확인한다. 이 세션에서 `th-why.sh`로 조회하지 않은 것이 있으면 거부하고 조회 명령을 알려 준다. 조회 뒤 새로 실패하면 다시 묻는다. 조회가 고장 나도 일이 멈추지 않게 같은 실패로는 최대 2번만 거부하고, DB 오류는 통과시킨다. 끄기: `TH_FAILURE_GATE=0`.
+
+알려진 한계: 조회했는지만 보고 원인을 고쳤는지는 보지 않는다. 같은 프로젝트의 관련 없는 실패도 한 번 묻는다. 앞에서 도는 명령은 실패 원인을 찾는 분석이 많아 막지 않는다. 다른 git 작업 트리에서 난 실패는 보지 않는다. `th-why.sh`는 일반 스크립트의 실패를 단계와 종료 코드 정도만 보여 준다. 사람이 터미널에서 직접 실행한 작업은 거부하지 않는다.
+
+판정은 `src/team_harness/failure_gate.py`, 연결은 `scripts/hooks/th-exec-pipeline.py`에 둔다.
+
+### 적용 경로:
+
+| th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 없음(워커 시작은 launch_recall이 담당) | 실패를 DB에 기록 | 없음(전용 journal) | 없음(워커) | 없음(라이브러리) | 없음(비대화 워커) | PreToolUse Bash | PreToolUse Bash | run_command | 없음(실행 작업 아님) | 직접 연 Claude/Codex/agy 세션의 전역 hook |
+
+## TH-D72. 뒤에서 도는 작업은 th를 거쳐야만 시작한다 (R15, R16)
+
+사용자 지시(12-09): 어디서 누가 어떻게 실행하든 th로 가로챈다. 11-25~12-09 robot3 코디네이터의 뒤에서 도는 작업 가운데 33건이 th 밖에서 돌아 완료 알림, 실패 기록, 이력 조회가 모두 빠졌다. 전역 hook이 이를 두 가지로 나눈다. 백그라운드 도구 호출은 셸이 끝날 때 작업도 끝나므로 기존 실행기로 자동으로 감싼다. `nohup`·`setsid`·`&`로 떼어 낸 작업은 셸을 감싸도 따라갈 수 없으므로 거부하고 `th-job-start.sh` 사용법을 알려 준다. `a & b & wait`, 기존 작업을 기다리거나 보는 명령, th 명령은 그대로 둔다. 대기인지는 명령 전체가 아니라 구간마다 판정한다(TH-D71 1회차 검증의 반례 `학습 && while …`). 끄기: `TH_INTERCEPT=0`.
+
+알려진 한계: 스크립트 파일 안에서 떼어 낸 작업과 `$RUN`처럼 변수로만 된 실행 파일의 종류는 보지 못한다. 앞에서 도는 명령은 기존 실험 분류(TH-D56)만 감싼다. 파이썬 등 다른 언어 안에서 시작한 프로세스와 사람이 터미널에서 직접 떼어 낸 작업은 막지 않는다.
+
+판정은 `src/team_harness/doc_triggers.py`의 `untracked`, 연결은 `scripts/hooks/th-exec-pipeline.py`에 둔다.
+
+### 적용 경로:
+
+| th-launch | watchd | run/repl | protocol | SDK | PATH shim | Claude hook | Codex hook | agy hook | git hook | th 밖(직접 실행) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 없음(이미 th) | 감싼 작업의 완료·실패 감시 | 없음(전용 journal) | 없음(워커) | 없음(라이브러리) | 없음(에이전트 CLI 담당) | PreToolUse Bash, 백그라운드 도구 | PreToolUse Bash | run_command | 없음(실행 작업 아님) | 직접 연 Claude/Codex/agy 세션의 전역 hook |
