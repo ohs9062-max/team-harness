@@ -143,3 +143,62 @@ def test_hook_refuses_for_every_agent(project: Path, agent: str) -> None:
     assert call(RERUN)
     assert not call(f"th-why.sh '{task}'")
     assert not call(RERUN)
+
+
+def test_grouped_actual_lookups_release_only_read_failures(project: Path) -> None:
+    from team_harness.state_index import SCHEMA
+
+    tasks = [fail(project, name) for name in ("v5_job2", "v5_job", "cont2")]
+    with sqlite3.connect(os.environ["TH_WATCH_DIR"] + "/th.db") as db:
+        db.executescript(SCHEMA)
+        for task in tasks:
+            db.execute(
+                "INSERT INTO tasks(task, task_key) VALUES (?, ?)",
+                (task, Path(task).name),
+            )
+    command = 'for d in v5_job2 v5_job cont2; do th-why.sh "runs/$d" | head -6 | cut -c1-200; done'
+    note_lookups(project, command, "grouped")
+    assert gate(project, RERUN, "grouped")
+    env = {
+        **os.environ,
+        "TH_SESSION_KEY": "grouped",
+        "PATH": f"{HOOK.parents[1]}:{os.environ['PATH']}",
+    }
+    subprocess.run(
+        command,
+        shell=True,
+        cwd=project,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert gate(project, RERUN, "grouped") is None
+    fail(project, "unread")
+    assert gate(project, RERUN, "grouped")
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_post_hook_records_real_output_with_hook_session(
+    project: Path, agent: str
+) -> None:
+    task = fail(project)
+    payload = {
+        "hook_event_name": "PostToolUse",
+        "session_id": "hook-session",
+        "tool_use_id": "1",
+        "cwd": str(project),
+        "tool_name": "Bash",
+        "tool_input": {"command": 'for d in job; do th-why.sh "runs/$d"; done'},
+        "tool_response": {"stdout": f"작업: {task}\n상태: failed\n"},
+    }
+    subprocess.run(
+        [sys.executable, str(HOOK), *(["--codex"] if agent == "codex" else [])],
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+        check=True,
+        env={**os.environ, "TH_HARNESS_SRC": str(HOOK.parents[2] / "src")},
+    )
+    assert gate(project, RERUN, "hook-session") is None
+    assert gate(project, RERUN, "other-session")

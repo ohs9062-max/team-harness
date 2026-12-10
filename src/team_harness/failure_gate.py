@@ -64,6 +64,31 @@ def _failures(root: Path, now: datetime) -> list[tuple[str, str, str]]:
         db.close()
 
 
+def note_lookup(task: str, session: str) -> None:
+    """Record a successfully resolved task for this session."""
+    if not session:
+        return
+    try:
+        state = _load(session)
+        state["looked"][str(Path(task).resolve())] = datetime.now(UTC).isoformat()
+        _save(session, state)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def note_lookup_output(command: str, output: object, session: str) -> None:
+    """Record task paths printed by real th-why invocations in a tool result."""
+    if "th-why" not in command or not isinstance(output, (str, dict)):
+        return
+    if isinstance(output, dict):
+        output = output.get("stdout", "")
+    if not isinstance(output, str):
+        return
+    for line in output.splitlines():
+        if line.startswith("작업: /"):
+            note_lookup(line[4:], session)
+
+
 def note_lookups(directory: str | Path, command: str, session: str) -> None:
     """Remember which tasks this session looked up with th-why."""
     if not session or "th-why" not in command:

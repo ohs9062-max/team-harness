@@ -29,6 +29,7 @@ from team_harness.exec_pipeline import run_pre
 from team_harness.exec_wrap import execute as execute_shared
 from team_harness.exec_wrap import initialize_task
 from team_harness.failure_gate import gate as failure_gate
+from team_harness.failure_gate import note_lookup_output
 from team_harness.failure_gate import note_lookups
 from team_harness.workspace_archive import watch_dir
 
@@ -367,6 +368,12 @@ def main(payload, codex=False, agy=False):
             output["additionalContext"] = "\n".join(warnings)
         print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
     elif event_name in ("PostToolUse", "PostToolUseFailure"):
+        if event_name == "PostToolUse" and tool == "Bash":
+            note_lookup_output(
+                payload.get("tool_input", {}).get("command", ""),
+                payload.get("tool_response", ""),
+                str(payload.get("session_id", "")),
+            )
         # Close the wrapped job first: a nudge must never skip its ledger.
         messages = post_tool(payload, codex, agy, event_name)
         nudge = None if agy else waiter_nudge(payload)

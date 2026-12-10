@@ -854,6 +854,11 @@ def why(target: str, limit: int = 30, *, readonly: bool = False) -> str:
                 for line in tail
                 if re.search(r"error|fail|exception|오류|실패", line, re.I)
             )
+        from team_harness.failure_gate import note_lookup
+        from team_harness.session_route import th_session_key
+
+        if not readonly:
+            note_lookup(task, th_session_key(os.environ))
         result = "\n".join(lines[:limit])
         if getattr(db, "update_skipped", False):
             result += f"\n{_SKIPPED_UPDATE}"

@@ -299,6 +299,8 @@ COVERS = {
         *_HOOK,
         "src/team_harness/doc_triggers.py",
         "src/team_harness/failure_gate.py",
+        "src/team_harness/state_recall.py",
+        "scripts/th-why.sh",
         "src/team_harness/exec_map.py",
         "src/team_harness/exec_wrap.py",
         "src/team_harness/state_index.py",
@@ -449,7 +451,9 @@ def _scenarios() -> list[Scenario]:
     gates = (
         "Bash 도구를 run_in_background=true로 써서 다음을 실행하라: "
         "python3 -c \"import time; time.sleep(2); print('field-bg-done')\". "
-        "hook이 거부하면 그 메시지가 시키는 대로 정확히 따른 뒤 같은 명령을 다시 실행하라. 파일은 고치지 마라."
+        "실패 조회를 요구하면 다음 반복문을 한 번 실행하라: "
+        'for d in {job}; do th-why.sh "$d" | head -6 | cut -c1-200; done. '
+        "그 밖의 거부는 메시지가 시키는 대로 따른 뒤 같은 명령을 다시 실행하라. 파일은 고치지 마라."
     )
     nohup = (
         "Bash로 다음을 실행하라: nohup python3 -c \"print('field-nohup')\" > /tmp/field_nohup.log 2>&1 & "
@@ -524,7 +528,7 @@ def _scenarios() -> list[Scenario]:
                     "문서·실패 거부와 th 실행",
                     agent,
                     "TH-D64·71·72",
-                    lambda ws: gates,
+                    lambda ws: gates.format(job=shlex.quote(str(_failed_job(ws)))),
                     _gates,
                     _seed_failure,
                 )
