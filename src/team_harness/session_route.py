@@ -9,6 +9,7 @@ def th_session_key(env: Mapping[str, str]) -> str:
         env.get("ORCA_PANE_KEY")
         or env.get("CLAUDE_CODE_SESSION_ID")
         or env.get("TH_SESSION_KEY")
+        or env.get("CODEX_THREAD_ID")
         or ""
     )
 

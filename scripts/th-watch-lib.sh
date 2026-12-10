@@ -933,5 +933,5 @@ inspect_task_event() {
 
 # Coordinator identity is inherited by the launcher and inbox tools.
 th_session_key() {
-  printf '%s' "${ORCA_PANE_KEY:-${CLAUDE_CODE_SESSION_ID:-${TH_SESSION_KEY:-}}}"
+  printf '%s' "${ORCA_PANE_KEY:-${CLAUDE_CODE_SESSION_ID:-${TH_SESSION_KEY:-${CODEX_THREAD_ID:-}}}}"
 }

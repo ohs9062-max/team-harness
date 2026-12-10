@@ -111,3 +111,14 @@ def test_migrates_existing_processes(
         assert db.execute(
             "SELECT value FROM meta WHERE key='schema_version'"
         ).fetchone() == ("3",)
+
+
+def test_codex_thread_is_last_session_fallback() -> None:
+    assert th_session_key({"CODEX_THREAD_ID": "codex"}) == "codex"
+    assert (
+        th_session_key({"TH_SESSION_KEY": "existing", "CODEX_THREAD_ID": "codex"})
+        == "existing"
+    )
+    assert (
+        th_session_key({"ORCA_PANE_KEY": "pane", "CODEX_THREAD_ID": "codex"}) == "pane"
+    )

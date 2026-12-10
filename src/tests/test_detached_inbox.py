@@ -289,3 +289,42 @@ def test_hook_passes_actual_session_to_waiter_and_detached_launch(
         if waiter.poll() is None:
             waiter.terminate()
             waiter.communicate(timeout=5)
+
+
+def test_codex_thread_direct_detached_failure_routes_to_same_thread(
+    tmp_path: Path,
+) -> None:
+    env = environment(tmp_path)
+    env.pop("TH_SESSION_KEY")
+    env.pop("CLAUDECODE")
+    env["CODEX_THREAD_ID"] = "codex-thread-a"
+    task = tmp_path / "job"
+    task.mkdir()
+    launch = run(
+        "th-job-start.sh",
+        str(task),
+        "--",
+        "bash",
+        "/nonexistent/run_cont.sh",
+        env=env,
+        cwd=tmp_path,
+    )
+    assert launch.returncode == 0, launch.stderr
+    for _ in range(100):
+        event = json.loads((task / ".th_job_exec_event").read_text())
+        if event["exit_code"] is not None:
+            break
+        time.sleep(0.1)
+    assert event["exit_code"] == 127
+    assert run("th-watchd.sh", env=env, cwd=tmp_path).returncode == 0
+    event = json.loads((task / ".th_job_exec_event").read_text())
+    assert event["context"]["detached_inbox"]["session"] == "codex-thread-a"
+    assert event["exit_code"] == 127
+    other = run(
+        "th-inbox-peek.sh",
+        env=dict(env, CODEX_THREAD_ID="codex-thread-b"),
+        cwd=tmp_path,
+    )
+    same = run("th-inbox-peek.sh", env=env, cwd=tmp_path)
+    assert not other.stdout
+    assert len(same.stdout.splitlines()) == 1 and "exit_code=127" in same.stdout
