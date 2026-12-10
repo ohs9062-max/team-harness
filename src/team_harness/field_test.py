@@ -419,18 +419,11 @@ def select(
     claude_names = _select_names(
         list(names), [p for p in changed if p != "src/team_harness/field_test.py"]
     )
-    field_path = "src/team_harness/field_test.py"
+    # The scenario runner and judges live in this file, so any change to it
+    # re-runs every scenario on both agents (same as before the split).
+    if "src/team_harness/field_test.py" in changed:
+        return {(s.name, s.agent) for s in scenarios}
     codex_names: set[str] = set()
-    if field_path in changed:
-        diff = diffs.get(field_path, "")
-        changed_lines = "\n".join(
-            line[1:]
-            for line in diff.splitlines()
-            if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
-        )
-        matched = {s.name for s in scenarios if s.name in changed_lines}
-        claude_names |= matched or names
-        codex_names |= matched or {"실패 조회 시 자동 계속 중지 표시"}
     for path in changed:
         codex_names |= CODEX_COVERS.get(path, set())
         if path in CODEX_BRANCHES:

@@ -69,33 +69,18 @@ def test_partial_run_does_not_write_receipt(tmp_path, monkeypatch):
     assert not (tmp_path / "receipts").exists()
 
 
-def test_field_test_change_selects_codex_only_scenario():
-    path = "src/team_harness/field_test.py"
-    selected = ft.select(
-        ft._scenarios(), [path], {path: "+Codex 권한 거부 재시도와 결과 기록"}
-    )
-    assert selected == {("Codex 권한 거부 재시도와 결과 기록", "codex")}
-
-
-def test_field_test_change_selects_all_instances_of_matched_scenario():
-    path = "src/team_harness/field_test.py"
-    name = "결과 2 검증 요구"
-    assert ft.select(ft._scenarios(), [path], {path: "+" + name}) == {
-        (name, "claude"),
-        (name, "codex"),
-    }
-
-
-def test_field_test_common_change_selects_claude_and_representative_codex():
+def test_field_test_change_selects_every_instance():
+    # Second verifier counterexample: a diff naming one scenario can also
+    # change another scenario's judge, so any field_test.py change runs all.
     path = "src/team_harness/field_test.py"
     scenarios = ft._scenarios()
-    selected = ft.select(scenarios, [path], {path: "+common runner change"})
-    assert {name for name, agent in selected if agent == "claude"} == {
-        s.name for s in scenarios if s.agent == "claude"
-    }
-    assert {name for name, agent in selected if agent == "codex"} == {
-        "실패 조회 시 자동 계속 중지 표시"
-    }
+    everything = {(s.name, s.agent) for s in scenarios}
+    for diff in (
+        "+Codex 권한 거부 재시도와 결과 기록",
+        "+결과 2 검증 요구\n-    blocked = log.is_file()",
+        "+common runner change",
+    ):
+        assert ft.select(scenarios, [path], {path: diff}) == everything
 
 
 def test_unmapped_hook_selects_claude_only():
