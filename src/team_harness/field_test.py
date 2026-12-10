@@ -420,6 +420,7 @@ def select(
         list(names), [p for p in changed if p != "src/team_harness/field_test.py"]
     )
     field_path = "src/team_harness/field_test.py"
+    codex_names: set[str] = set()
     if field_path in changed:
         diff = diffs.get(field_path, "")
         changed_lines = "\n".join(
@@ -427,11 +428,9 @@ def select(
             for line in diff.splitlines()
             if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
         )
-        matched = {
-            s.name for s in scenarios if s.agent == "claude" and s.name in changed_lines
-        }
+        matched = {s.name for s in scenarios if s.name in changed_lines}
         claude_names |= matched or names
-    codex_names: set[str] = set()
+        codex_names |= matched or {"실패 조회 시 자동 계속 중지 표시"}
     for path in changed:
         codex_names |= CODEX_COVERS.get(path, set())
         if path in CODEX_BRANCHES:
