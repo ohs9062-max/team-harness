@@ -495,6 +495,7 @@ PY
 
 watch_auto_adopt() {
   local task=$1 owner=$2
+  [[ -f $task/exec_failure_evidence.json ]] || return 0
   timeout 2s "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/th-env.sh" -m team_harness.auto_adopt launch "$task" "$owner" "$(cat "$task/.th_session" 2>/dev/null || true)" >/dev/null 2>&1 || true
 }
 
@@ -693,6 +694,9 @@ inspect_task_event() {
           "$callback_fn" "$task" "자동 계속" "$continue_event" "-" "$owner"
         fi
       fi
+      if [[ ( -z $continue_event && -f $marker.settled ) || $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 중지* || $continue_event == 자동\ 계속\ 실패* ]]; then
+        watch_auto_adopt "$task" "$owner"
+      fi
       if [[ ( -z $ctx_event || $ctx_event == none ) && ! -e $task/context_exit_requested.json ]] && [[ -f $marker.settled || $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 중지* || $continue_event == 자동\ 계속\ 실패* ]]; then
         after_signature=$(watch_task_signature "$task")
         if [[ -n $before_signature && $before_signature == "$after_signature" ]]; then
@@ -746,6 +750,9 @@ inspect_task_event() {
           "$callback_fn" "$task" "자동 계속" "$continue_event" "-" "$owner"
         fi
       fi
+      if [[ ( -z $continue_event && -f $marker.settled ) || $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 중지* || $continue_event == 자동\ 계속\ 실패* ]]; then
+        watch_auto_adopt "$task" "$owner"
+      fi
       if [[ ( -z $ctx_event || $ctx_event == none ) && ! -e $task/context_exit_requested.json ]] && [[ -f $marker.settled || $continue_event == 자동\ 계속\ 소진* || $continue_event == 자동\ 계속\ 중지* || $continue_event == 자동\ 계속\ 실패* ]]; then
         after_signature=$(watch_task_signature "$task")
         if [[ -n $before_signature && $before_signature == "$after_signature" ]]; then
@@ -758,6 +765,7 @@ inspect_task_event() {
       fi
     fi
     if [[ ( -z $ctx_event || $ctx_event == none ) && $marker_prefix == .th_daemon && $distinct_job_alive != 1 && -f $marker.auto_continue && -f $task/.th_digest.failed ]] && [[ -f $task/VERIFIED || -f $task/VERIFY_NONE || -f $task/VERIFY_FAILED ]] && [[ ! -e $task/context_exit_requested.json ]]; then
+      watch_auto_adopt "$task" "$owner"
       local legacy_signature
       legacy_signature=$(watch_task_signature "$task")
       [[ -z $initial_signature || $initial_signature != "$legacy_signature" ]] || printf '%s\n' "$legacy_signature" > "$marker.settled"

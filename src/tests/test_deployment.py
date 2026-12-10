@@ -744,7 +744,7 @@ def test_codex_trust_hash_leaves_out_empty_matcher():
     """
     hooks = [{"type": "command", "command": "x", "async": False, "timeout": 600}]
 
-    def expected(identity):
+    def expected(identity: dict) -> str:
         encoded = json.dumps(
             identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         )

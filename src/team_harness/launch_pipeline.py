@@ -58,6 +58,8 @@ def finish_event(event: ExecEvent, result: int) -> None:
 def pre(task: str, route: str, tool: str, argv: list[str]) -> None:
     if os.environ.get("TH_EXEC_ID") or os.environ.get("TH_EXEC_EVENT_ID"):
         return
+    if route == "th_launch":
+        (Path(task) / "exec_failure_evidence.json").unlink(missing_ok=True)
     event = ExecEvent(
         task=task,
         route=route,

@@ -59,6 +59,101 @@ def post(task: Path) -> None:
     )
 
 
+def test_failed_event_without_documents_starts_existing_adoption(
+    completed: Path,
+) -> None:
+    (completed / "REPORT.md").unlink()
+    (completed / "task.md").unlink()
+    log = completed / "job.log"
+    log.write_text("missing script\n")
+    event = exec_pipeline.ExecEvent(
+        task=str(completed),
+        owner=str(completed.parent),
+        cwd=str(completed),
+        route="th_job_start",
+        exit_code=127,
+        ended_at="2026-12-09T00:00:00Z",
+        output_paths=[str(log)],
+    )
+    exec_pipeline.run_post(event)
+    manifest = completed / ".th_adopt/crosscheck.json"
+    data = json.loads(manifest.read_text())
+    assert "exit 127" in data["claim"]
+    assert any(item["path"] == str(log) for item in data["source"])
+    assert any(
+        item["path"] == str(completed / "exec_failure_evidence.json")
+        for item in data["source"]
+    )
+    assert (
+        "task.md가 없습니다"
+        in (completed / ".th_adopt/terra/source/original-task.md").read_text()
+    )
+    assert (
+        json.loads((completed / "exec_failure_evidence.json").read_text())["event_id"]
+        == event.event_id
+    )
+    before = manifest.read_bytes()
+    exec_pipeline.run_post(event)
+    assert manifest.read_bytes() == before
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "duplicate"
+    )
+
+
+@pytest.mark.parametrize("code,with_log", [(0, True), (None, True), (127, False)])
+def test_event_requires_known_failure_and_log(
+    completed: Path, code: int | None, with_log: bool
+) -> None:
+    (completed / "REPORT.md").unlink()
+    log = completed / "job.log"
+    if with_log:
+        log.write_text("output")
+    exec_pipeline.run_post(
+        exec_pipeline.ExecEvent(
+            task=str(completed),
+            route="th_job_start",
+            exit_code=code,
+            ended_at="2026-12-09T00:00:00Z",
+            output_paths=[str(log)],
+        )
+    )
+    assert not (completed / ".th_adopt").exists()
+
+
+def test_worklog_failure_uses_existing_policy(completed: Path) -> None:
+    (completed / "REPORT.md").unlink()
+    (completed / "WORKLOG.md").write_text("goal: x\ndone: y\n")
+    (completed / "FAILED").write_text("failed\n")
+    post(completed)
+    assert not (completed / ".th_adopt").exists()
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "no_current_evidence"
+    )
+
+
+def test_failure_event_respects_user_stop(completed: Path) -> None:
+    (completed / "REPORT.md").unlink()
+    (completed / "STOPPED_BY_USER").touch()
+    log = completed / "job.log"
+    log.write_text("failed")
+    exec_pipeline.run_post(
+        exec_pipeline.ExecEvent(
+            task=str(completed),
+            route="th_job_start",
+            exit_code=127,
+            ended_at="2026-12-09T00:00:00Z",
+            output_paths=[str(log)],
+        )
+    )
+    assert not (completed / ".th_adopt").exists()
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "user_stopped"
+    )
+
+
 def test_report_failure_automatically_adopts_once(completed: Path) -> None:
     post(completed)
     manifest = completed / ".th_adopt/crosscheck.json"
@@ -253,6 +348,7 @@ def test_registered_watchd_completion_preflight(
     watch.mkdir(parents=True, exist_ok=True)
     (watch / "tasks.txt").write_text(str(completed) + "\n")
     (completed / "DONE").touch()
+    (completed / "exec_failure_evidence.json").write_text("{}")
     if job_only:
         (completed / ".th_job_only").touch()
         (completed / ".th_job_exec_event").write_text(
@@ -269,6 +365,21 @@ def test_registered_watchd_completion_preflight(
         >= 0
     )
     try:
+        result = subprocess.run(
+            [str(root / "scripts/th-watchd.sh")],
+            env=dict(
+                os.environ,
+                TH_ONCE="1",
+                TH_PREFLIGHT_ONLY="1",
+                TEAM_HARNESS_JEV="0",
+                TH_JEV_WATCH="off",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert result.returncode == 0, result.stderr
+        # The first pass waits for the digest; the next applies continuation policy.
         result = subprocess.run(
             [str(root / "scripts/th-watchd.sh")],
             env=dict(
@@ -347,3 +458,302 @@ def test_auto_adopt_copies_source_without_symlinks(completed: Path) -> None:
     assert crosscheck.adopt_changed(source, data)
     results, _ = crosscheck.evaluate(folder, data)
     assert "원본 변경" in results["terra"][1]
+
+
+@pytest.mark.parametrize("code", [130, 143])
+def test_signal_stops_are_not_verified(completed: Path, code: int) -> None:
+    (completed / "REPORT.md").unlink()
+    log = completed / "job.log"
+    log.write_text("stopped")
+    exec_pipeline.run_post(
+        exec_pipeline.ExecEvent(
+            task=str(completed),
+            route="th_job_start",
+            exit_code=code,
+            ended_at="now",
+            output_paths=[str(log)],
+        )
+    )
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "stopped_by_signal"
+    )
+    assert not (completed / ".th_adopt").exists()
+    (completed / "REPORT.md").write_text("결과: 2\n")
+    (completed / "FAILED").touch()
+    from team_harness.auto_adopt import launch
+
+    assert not launch(completed)
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "stopped_by_signal"
+    )
+
+
+def test_success_after_failed_evidence_does_not_verify(completed: Path) -> None:
+    from team_harness.auto_adopt import launch
+
+    (completed / "REPORT.md").unlink()
+    log = completed / "job.log"
+    log.write_text("failed")
+    (completed / "exec_failure_evidence.json").write_text(
+        json.dumps(
+            {
+                "task": str(completed),
+                "exit_code": 127,
+                "ended_at": "now",
+                "output_paths": [str(log)],
+            }
+        )
+    )
+    (completed / "DONE").touch()
+    exec_pipeline.run_post(
+        exec_pipeline.ExecEvent(
+            task=str(completed),
+            route="th_job_start",
+            exit_code=0,
+            ended_at="now",
+            output_paths=[str(log)],
+        )
+    )
+    assert not launch(completed)
+    assert not (completed / ".th_adopt").exists()
+
+
+def test_multiple_failure_events_start_only_once(completed: Path) -> None:
+    (completed / "REPORT.md").unlink()
+    log = completed / "job.log"
+    log.write_text("failed")
+    for code in (137, 127):
+        exec_pipeline.run_post(
+            exec_pipeline.ExecEvent(
+                task=str(completed),
+                route="th_job_start",
+                exit_code=code,
+                ended_at="now",
+                output_paths=[str(log)],
+            )
+        )
+    data = json.loads((completed / ".th_adopt/crosscheck.json").read_text())
+    assert "exit 137" in data["claim"]
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "duplicate"
+    )
+
+
+def test_running_worker_failure_is_deferred(completed: Path) -> None:
+    (completed / "REPORT.md").unlink()
+    (completed / "worker.pid").write_text(str(os.getpid()))
+    (completed / "STATUS").write_text("START step=tests replay=safe\n")
+    log = completed / "job.log"
+    log.write_text("one test failed")
+    exec_pipeline._auto_adopt(
+        exec_pipeline.ExecEvent(
+            task=str(completed),
+            route="th_job_start",
+            exit_code=1,
+            ended_at="now",
+            output_paths=[str(log)],
+        )
+    )
+    assert not (completed / ".th_auto_adopt").exists()
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "task_still_running"
+    )
+
+
+def test_quota_failure_is_excluded(completed: Path) -> None:
+    (completed / "REPORT.md").unlink()
+    log = completed / "codex.log"
+    log.write_text("ERROR: You've hit your usage limit.")
+    exec_pipeline._auto_adopt(
+        exec_pipeline.ExecEvent(
+            task=str(completed),
+            route="th_launch",
+            exit_code=1,
+            ended_at="now",
+            output_paths=[str(log)],
+        )
+    )
+    assert not (completed / ".th_auto_adopt").exists()
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "quota_or_auth"
+    )
+
+
+def test_old_worklog_failure_is_not_reverified(completed: Path) -> None:
+    from team_harness.auto_adopt import launch
+
+    (completed / "REPORT.md").unlink()
+    (completed / "WORKLOG.md").write_text("old work")
+    (completed / "FAILED").write_text("old failure")
+    assert not launch(completed)
+    assert not (completed / ".th_auto_adopt").exists()
+
+
+def test_worker_launch_waits_for_final_watch_decision(
+    completed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from team_harness import auto_adopt
+
+    (completed / "REPORT.md").unlink()
+    (completed / "FAILED").write_text("failed")
+    log = completed / "codex.log"
+    log.write_text("execution failed")
+    calls: list[object] = []
+    monkeypatch.setattr(
+        auto_adopt.subprocess, "Popen", lambda *a, **kw: calls.append(a)
+    )
+    exec_pipeline._auto_adopt(
+        exec_pipeline.ExecEvent(
+            task=str(completed),
+            route="th_launch",
+            exit_code=1,
+            ended_at="now",
+            output_paths=[str(log)],
+        )
+    )
+    assert not calls
+    assert not (completed / ".th_auto_adopt").exists()
+    (completed / ".th_daemon.auto_continue").touch()
+    assert auto_adopt.launch(completed)
+    assert len(calls) == 1
+    assert not auto_adopt.launch(completed)
+    assert len(calls) == 1
+
+
+def test_unfinished_status_without_worker_is_deferred(completed: Path) -> None:
+    (completed / "REPORT.md").unlink()
+    (completed / "STATUS").write_text(
+        "2020-01-01 00:00:00 START step=tests replay=safe\n"
+    )
+    log = completed / "job.log"
+    log.write_text("test failed")
+    exec_pipeline._auto_adopt(
+        exec_pipeline.ExecEvent(
+            task=str(completed),
+            route="th_job_start",
+            exit_code=1,
+            ended_at="now",
+            output_paths=[str(log)],
+        )
+    )
+    assert not (completed / ".th_auto_adopt").exists()
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "task_still_running"
+    )
+
+
+def test_watchd_does_not_reverify_old_failed_worklog(completed: Path) -> None:
+    root = Path(__file__).resolve().parents[2]
+    (completed / "REPORT.md").unlink()
+    (completed / "WORKLOG.md").write_text("old work\n")
+    (completed / "FAILED").write_text("old failure\n")
+    watch = Path(os.environ["TH_WATCH_DIR"])
+    watch.mkdir(parents=True, exist_ok=True)
+    (watch / "tasks.txt").write_text(str(completed) + "\n")
+    env = dict(os.environ, TH_ONCE="1", TH_JEV_WATCH="off", TEAM_HARNESS_JEV="0")
+    for _ in range(2):
+        subprocess.run(
+            [str(root / "scripts/th-watchd.sh")],
+            env=env,
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+    assert not (completed / ".th_auto_adopt").exists()
+    assert not (completed / ".th_adopt").exists()
+
+
+@pytest.mark.parametrize("case", ["done", "experiment", "worklog", "log_only"])
+def test_launch_unknown_exit_watchd_final_event(tmp_path: Path, case: str) -> None:
+    """Exercise the real launch pre, watchd post, and final decision path."""
+    root = Path(__file__).resolve().parents[2]
+    home = tmp_path / "home"
+    owner = tmp_path / "owner"
+    watch = tmp_path / "watch"
+    task = tmp_path / "task"
+    for path in (home, owner / ".claude", watch, task):
+        path.mkdir(parents=True, exist_ok=True)
+    (task / ".th_owner").write_text(str(owner))
+    kind = "experiment" if case == "experiment" else "code"
+    (task / "task.md").write_text(f"---\nkind: {kind}\ntask_key: example\n---\n")
+    (task / "codex.log").write_text("worker failed normally\n")
+    (watch / "tasks.txt").write_text(str(task) + "\n")
+    (watch / "quota_lock.codex").write_text("hold expires=9999999999\n")
+    env = dict(
+        os.environ,
+        HOME=str(home),
+        TH_WATCH_DIR=str(watch),
+        TH_INBOX_OWNER=str(owner),
+        TH_WORKSPACE=str(owner),
+        TH_ONCE="1",
+        TH_JEV_WATCH="off",
+        TEAM_HARNESS_JEV="0",
+        TH_QUOTA_LOCK="1",
+    )
+    for key in (
+        "TH_EXEC_ID",
+        "TH_EXEC_EVENT_ID",
+        "TH_AUTO_ADOPT",
+        "TH_OBSERVED_VERIFY",
+    ):
+        env.pop(key, None)
+    pipeline = [str(root / "scripts/th-env.sh"), "-m", "team_harness.launch_pipeline"]
+    subprocess.run(
+        [*pipeline, "pre", str(task), "th_launch", "codex", "codex"],
+        env=env,
+        check=True,
+    )
+    if case in ("done", "experiment"):
+        (task / "REPORT.md").write_text(f"결과: {0 if case == 'experiment' else 2}\n")
+        (task / "DONE").touch()
+    else:
+        (task / "FAILED").write_text("failed\n")
+        if case == "worklog":
+            (task / "WORKLOG.md").write_text("failure details\n")
+    for index in range(3):
+        subprocess.run(
+            [str(root / "scripts/th-watchd.sh")],
+            env=env,
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+        if index == 1 and case in ("worklog", "log_only"):
+            (task / ".th_daemon.auto_continue").touch()
+    evidence = json.loads((task / "exec_failure_evidence.json").read_text())
+    assert evidence["exit_code"] is None
+    assert (task / ".th_auto_adopt_quota").exists()
+    inbox = (owner / ".claude/inbox.md").read_text()
+    assert inbox.count("자동 검증 대기(쿼터)") == 1
+
+
+def test_launch_pre_clears_previous_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from team_harness import launch_pipeline
+
+    monkeypatch.delenv("TH_EXEC_ID", raising=False)
+    monkeypatch.delenv("TH_EXEC_EVENT_ID", raising=False)
+    monkeypatch.setattr(launch_pipeline, "run_pre", lambda event: None)
+    evidence = tmp_path / "exec_failure_evidence.json"
+    evidence.write_text("old")
+    launch_pipeline.pre(str(tmp_path), "th_launch", "codex", ["codex"])
+    assert not evidence.exists()
+
+
+@pytest.mark.parametrize("code", [130, 143])
+def test_signal_only_blocks_failure_without_done(completed: Path, code: int) -> None:
+    from team_harness.auto_adopt import _stopped_by_signal
+
+    (completed / "exec_failure_evidence.json").write_text(
+        json.dumps({"task": str(completed), "exit_code": code})
+    )
+    assert _stopped_by_signal(completed)
+    (completed / "DONE").touch()
+    assert not _stopped_by_signal(completed)

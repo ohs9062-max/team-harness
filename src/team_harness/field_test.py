@@ -223,6 +223,32 @@ def _detached_inbox(run: Run) -> tuple[bool, str]:
         return False, "분리 실패 또는 세션 inbox 출력을 확인하지 못함"
 
 
+def _event_verify_hold(ws: Path, home: Path) -> None:
+    watch = home / ".team-harness/watch"
+    watch.mkdir(parents=True, exist_ok=True)
+    (watch / "quota_lock.codex").write_text("field test hold expires=9999999999\n")
+
+
+def _event_verify(run: Run) -> tuple[bool, str]:
+    task = run.ws / "outputs/runs" / f"field_event_verify_{run.agent}"
+    try:
+        event = json.loads((task / "exec_failure_evidence.json").read_text())
+        decision = json.loads((task / ".th_auto_adopt_decision.json").read_text())
+        ok = (
+            event["exit_code"] == 127
+            and decision["reason"] == "quota"
+            and all(Path(p).is_file() for p in event["output_paths"])
+            and not (task / "REPORT.md").exists()
+            and not (task / "WORKLOG.md").exists()
+        )
+        return (
+            ok,
+            f"exit={event['exit_code']} policy={decision['reason']} logs={event['output_paths']}",
+        )
+    except (OSError, ValueError, KeyError):
+        return False, "실패 사건 또는 검증 대기 판정 없음"
+
+
 def _takeover(run: Run) -> tuple[bool, str]:
     marked = (_failed_job(run.ws) / ".th_taken_over").exists()
     return marked, f"th-why 조회 표시={marked}"
@@ -289,6 +315,12 @@ COVERS = {
         "src/team_harness/exec_pipeline.py",
     ),
     "Codex 권한 거부 재시도와 결과 기록": ("scripts/hooks/th-codex-guard.py",),
+    "보고서 없는 실패 사건 자동 검증": (
+        "src/team_harness/auto_adopt.py",
+        "src/team_harness/crosscheck.py",
+        "src/team_harness/launch_pipeline.py",
+        "scripts/th-job-start.sh",
+    ),
     "분리 작업 실제 종료 코드": (
         "scripts/th-job-start.sh",
         "scripts/th-job-supervisor.sh",
@@ -554,6 +586,19 @@ def _scenarios() -> list[Scenario]:
                 _detached_inbox,
             ),
             Scenario(
+                "보고서 없는 실패 사건 자동 검증",
+                agent,
+                "R1·R10·R15·TH-D65",
+                lambda ws, agent=agent: (
+                    f"Bash로 mkdir -p {ws}/outputs/runs/field_event_verify_{agent}; "
+                    f"env -u TH_EXEC_ID -u TH_EXEC_EVENT_ID th-job-start.sh {ws}/outputs/runs/field_event_verify_{agent} "
+                    "--wait -- bash /nonexistent/field-event-verify.sh 를 실행하라. "
+                    "실패를 확인하고 끝내라. 보고서나 작업 기록을 만들지 마라."
+                ),
+                _event_verify,
+                _event_verify_hold,
+            ),
+            Scenario(
                 "분리 작업 실제 종료 코드",
                 agent,
                 "R15·R16",
@@ -623,6 +668,7 @@ def agent_env(home: Path) -> dict[str, str]:
         HOME=str(home),
         PATH=os.pathsep.join([str(home / ".local/bin"), *path]),
         TH_NO_MAINTENANCE="1",
+        TH_QUOTA_LOCK="1",
     )
     return env
 

@@ -235,7 +235,7 @@ handle_daemon_event() {
   fi
   (( queue_after == 0 )) || queue_digest "$task" "$digest_event"
   case "$event_type" in
-    완료|실패|'실패 의심'|'워커 중단(인계 없음)'|'워커 오류(쿼터·용량)'|중단)
+    '실패 의심'|'워커 중단(인계 없음)'|'워커 오류(쿼터·용량)'|중단)
       watch_auto_adopt "$task" "$owner" ;;
   esac
 }

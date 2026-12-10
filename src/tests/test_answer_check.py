@@ -264,7 +264,7 @@ def test_report_result_format_remains_strict() -> None:
     assert result_code("결과: 0 (설명)") == 1
 
 
-def test_codex_code_mode_multiline_edit(tmp_path):
+def test_codex_code_mode_multiline_edit(tmp_path: Path) -> None:
     """Codex code mode sends commands as JS string literals with escaped newlines.
 
     2026-12-09 field test: `echo … >> src/x.py\nif …` hid the edit, so a

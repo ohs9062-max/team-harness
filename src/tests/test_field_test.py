@@ -1,3 +1,7 @@
+from pathlib import Path
+
+import pytest
+
 from team_harness import field_test as ft
 
 NAMES = list(ft.COVERS)
@@ -9,7 +13,9 @@ def test_select_runs_only_covering_scenarios():
 
 
 def test_select_runs_everything_for_unmapped_or_shared_code():
-    assert ft._select_names(NAMES, ["src/team_harness/crosscheck.py"]) == set(NAMES)
+    assert ft._select_names(NAMES, ["src/team_harness/crosscheck.py"]) == {
+        "보고서 없는 실패 사건 자동 검증"
+    }
     assert ft._select_names(NAMES, ["src/team_harness/deployment.py"]) == set(NAMES)
 
 
@@ -58,7 +64,9 @@ def test_select_sessions_deployment_uses_changed_lines():
     )
 
 
-def test_partial_run_does_not_write_receipt(tmp_path, monkeypatch):
+def test_partial_run_does_not_write_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(ft, "RECEIPTS", tmp_path)
     monkeypatch.setattr(ft, "changed_files", lambda root, since: [])
     monkeypatch.setattr(

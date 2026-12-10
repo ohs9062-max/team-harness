@@ -429,7 +429,14 @@ def adopt_history(task: Path) -> list[tuple[str, str]]:
 
 def adopt(args: argparse.Namespace) -> int:
     task = Path(args.folder).expanduser().resolve()
-    task_text = (task / "task.md").read_text(encoding="utf-8")
+    try:
+        task_text = (task / "task.md").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if not getattr(args, "allow_missing_task", False):
+            raise
+        task_text = (
+            "원본 task.md가 없습니다. 실행 사건과 원본 로그에서 조사를 시작하세요.\n"
+        )
     claim = args.claim.strip()
     if not claim or "\n" in claim or "\r" in claim:
         raise ValueError("결론은 비어 있지 않은 한 줄이어야 합니다")

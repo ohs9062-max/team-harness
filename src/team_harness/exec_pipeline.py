@@ -436,18 +436,66 @@ def _failure_recall(event: ExecEvent) -> StageResult:
 
 
 def _auto_adopt(event: ExecEvent) -> None:
-    if event.route in {
-        "git_hook",
+    if event.route == "git_hook" or not event.task:
+        return
+    from team_harness.auto_adopt import launch
+
+    task = Path(event.task).resolve()
+    if any(part.startswith(".th_adopt") for part in task.parts) or task.name.startswith(
+        "ship_"
+    ):
+        return
+    logs = [str(Path(p).resolve()) for p in event.output_paths if Path(p).is_file()]
+    reason = "exit_zero_or_unknown"
+    if event.exit_code in (130, 143):
+        reason = "stopped_by_signal"
+    elif type(event.exit_code) is int and event.exit_code != 0 and event.ended_at:
+        reason = "failure_event_with_log" if logs else "missing_log"
+    if (
+        (type(event.exit_code) is int or event.route == "th_launch")
+        and event.ended_at
+        and not (task / ".th_auto_adopt").exists()
+    ):
+        evidence = {
+            key: getattr(event, key)
+            for key in (
+                "event_id",
+                "route",
+                "tool",
+                "cwd",
+                "exit_code",
+                "started_at",
+                "ended_at",
+            )
+        }
+        evidence.update(task=str(task), output_paths=logs)
+        (task / "exec_failure_evidence.json").write_text(
+            json.dumps(evidence, ensure_ascii=False)
+        )
+    (task / ".th_auto_adopt_decision.json").write_text(
+        json.dumps({"event_id": event.event_id, "reason": reason}, ensure_ascii=False)
+    )
+    if reason == "stopped_by_signal":
+        return
+    if event.route == "th_launch":
+        from team_harness.auto_adopt import _quota_or_auth
+
+        if _quota_or_auth(task):
+            (task / ".th_auto_adopt_decision.json").write_text(
+                json.dumps({"reason": "quota_or_auth"})
+            )
+        else:
+            (task / ".th_auto_adopt_decision.json").write_text(
+                json.dumps({"reason": "task_still_running"})
+            )
+        return
+    if reason == "failure_event_with_log" or event.route not in {
         "path_shim",
         "claude_hook",
         "th_launch",
         "th_job_start",
     }:
-        return
-    if event.task:
-        from team_harness.auto_adopt import launch
-
-        launch(Path(event.task), event.owner, event.session)
+        launch(task, event.owner, event.session)
 
 
 register_pre("execution_policy", _policy)
