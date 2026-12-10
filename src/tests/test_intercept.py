@@ -133,7 +133,11 @@ def call(
                 "args": {"CommandLine": command},
             },
         }
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TH_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("TH_") or k == "TH_ANCESTRY_BOUNDARY"
+    }
     result = subprocess.run(
         [sys.executable, str(HOOK), *([] if agent == "claude" else [f"--{agent}"])],
         input=json.dumps(payload),
@@ -167,7 +171,11 @@ def test_background_tool_really_runs_through_th(tmp_path: Path) -> None:
     )
     changed = output["hookSpecificOutput"]["updatedInput"]
     assert changed["run_in_background"] is True
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TH_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("TH_") or k == "TH_ANCESTRY_BOUNDARY"
+    }
     result = subprocess.run(
         changed["command"],
         shell=True,
@@ -197,7 +205,11 @@ def test_launch_without_waiter_is_sent_back(tmp_path: Path) -> None:
             "tool_input": {"command": "th-launch.sh /w codex /r"},
             "tool_response": {"stdout": "", "stderr": stderr},
         }
-        env = {k: v for k, v in os.environ.items() if not k.startswith("TH_")}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("TH_") or k == "TH_ANCESTRY_BOUNDARY"
+        }
         return subprocess.run(
             [sys.executable, str(HOOK), *args],
             input=json.dumps(payload),
