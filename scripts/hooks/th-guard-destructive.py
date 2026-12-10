@@ -42,6 +42,9 @@ def command_lexer(command, posix=False, strip_heredocs=True):
 
 
 def find_pattern(command):
+    # Remove only unquoted, standalone stderr duplication, keeping `2 >&1`
+    # distinct: in that form 2 is a real argument to the command.
+    command = re.sub(r'(?<!\S)2>&1(?=\s|$|[;|&)])', ' ', command) if not any(c in command for c in "'\"\\") else command
     tokens = list(command_lexer(command))
     segments = [[]]
     for token in tokens:
@@ -62,7 +65,11 @@ def find_pattern(command):
             continue
         name = os.path.basename(args[0])
         rest = args[1:]
-        if name in ('th-stop', 'th-stop.sh') or (name in ('bash', 'sh', 'env') and any(os.path.basename(x) in ('th-stop', 'th-stop.sh') for x in rest)):
+        if name in ('th-stop', 'th-stop.sh'):
+            if rest not in ([], ['-h'], ['--help']):
+                return 'th-stop'
+            continue
+        if name in ('bash', 'sh', 'env') and any(os.path.basename(x) in ('th-stop', 'th-stop.sh') for x in rest):
             return 'th-stop'
         if name in ('kill', 'pkill', 'killall') and not (name == 'kill' and '-0' in rest):
             return name

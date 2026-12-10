@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if (( $# == 1 )) && [[ $1 == -h || $1 == --help ]]; then
+    echo 'usage: th-stop.sh TASK [--reason REASON]'
+    exit 0
+fi
 script_dir=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 (( $# == 1 || $# == 3 )) || { echo 'usage: th-stop.sh TASK [--reason REASON]' >&2; exit 2; }
 task=$(realpath -e -- "$1"); shift

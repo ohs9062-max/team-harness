@@ -7,6 +7,19 @@ import sys
 import pytest
 
 HOOK = Path(__file__).resolve().parents[2] / "scripts/hooks/th-guard-destructive.py"
+STOP = HOOK.parents[1] / "th-stop.sh"
+
+
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_stop_help_does_not_touch_task(tmp_path: Path, flag: str):
+    task = tmp_path / flag
+    task.mkdir()
+    result = subprocess.run(
+        [str(STOP), flag], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert result.returncode == 0
+    assert "usage:" in result.stdout
+    assert list(task.iterdir()) == []
 
 
 def run_hook(
@@ -59,6 +72,12 @@ def run_hook(
         "git branch -D foo",
         "echo hi; kill 3",
         "echo hi\nkill 3",
+        "th-stop.sh /tmp/task",
+        "bash th-stop.sh /tmp/task",
+        "th-stop.sh --help; th-stop.sh /tmp/task",
+        "th-stop.sh ./--help",
+        "th-stop.sh --help extra",
+        "th-stop.sh --help 2 >&1",
     ],
 )
 def test_detect(tmp_path: Path, command: str):
@@ -94,6 +113,10 @@ def test_detect(tmp_path: Path, command: str):
         "cat <<-EOF\n\tkill 123\n\tEOF",
         "touch /tmp/other",
         "echo 'rm /tmp/outputs/a'",
+        "th-stop.sh",
+        "th-stop.sh -h",
+        "th-stop.sh --help",
+        "ls scripts/th-stop.sh ~/.local/bin/th-stop.sh 2>&1 | head -2; th-stop.sh --help 2>&1 | head -5",
     ],
 )
 def test_pass(tmp_path: Path, command: str):
