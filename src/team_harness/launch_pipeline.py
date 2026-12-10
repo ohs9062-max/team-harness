@@ -72,6 +72,12 @@ def pre(task: str, route: str, tool: str, argv: list[str]) -> None:
     )
     run_pre(event)
     event.task = task
+    if route == "th_job_start" and os.environ.get("TH_JOB_INBOX_OWNER"):
+        event.context["detached_inbox"] = {
+            "owner": os.environ["TH_JOB_INBOX_OWNER"],
+            "session": os.environ.get("TH_JOB_INBOX_SESSION", ""),
+            "agent": os.environ.get("TH_JOB_INBOX_AGENT", "unknown"),
+        }
     path = state_path(task, route)
     fd = os.open(path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     os.fchmod(fd, 0o600)
@@ -143,6 +149,10 @@ def main() -> int:
     try:
         if len(sys.argv) >= 6 and sys.argv[1] == "pre":
             pre(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:])
+        elif len(sys.argv) == 3 and sys.argv[1] == "deliver":
+            from team_harness.detached_inbox import retry_task
+
+            retry_task(Path(sys.argv[2]))
         elif len(sys.argv) >= 4 and sys.argv[1] == "git":
             with tempfile.TemporaryDirectory(prefix="th-git-event-") as task:
                 pre(task, "git_hook", "git", ["git", *sys.argv[3:]])

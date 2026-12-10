@@ -7,8 +7,8 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
+import re
 import shlex
 import sys
 
@@ -16,7 +16,11 @@ sys.path.insert(
     0,
     os.environ.get("TH_HARNESS_SRC", str(Path(__file__).resolve().parents[2] / "src")),
 )
-from team_harness.doc_triggers import events, gate, note_reads, reminders, untracked
+from team_harness.doc_triggers import events
+from team_harness.doc_triggers import gate
+from team_harness.doc_triggers import note_reads
+from team_harness.doc_triggers import reminders
+from team_harness.doc_triggers import untracked
 from team_harness.exec_map import classify
 from team_harness.exec_map import split_background
 from team_harness.exec_pipeline import ExecEvent
@@ -108,6 +112,7 @@ def waiter_nudge(payload):
         f"한 번 실행하세요.\ncd {shlex.quote(match.group(1))} && th-inbox-wait.sh"
     )
 
+
 def main(payload, codex=False, agy=False):
     from team_harness.proc_observer import has_ancestor_command
 
@@ -123,7 +128,9 @@ def main(payload, codex=False, agy=False):
             "tool_response": payload.get("error", ""),
         }
     event_name = payload.get("hook_event_name")
-    if os.environ.get("TH_ROLE") == "worker" or has_ancestor_command(("th-launch.sh", "th-job-start.sh"), max_args=2):
+    if os.environ.get("TH_ROLE") == "worker" or has_ancestor_command(
+        ("th-launch.sh", "th-job-start.sh"), max_args=2
+    ):
         return
     tool = payload.get("tool_name")
     notices = []
@@ -146,7 +153,12 @@ def main(payload, codex=False, agy=False):
             if os.environ.get("TH_INTERCEPT") != "0":
                 loose = untracked(command, cwd, background=background)
             body, trailing = split_background(command)
-            if loose == "detached" and trailing and classify(command) and not untracked(body, cwd):
+            if (
+                loose == "detached"
+                and trailing
+                and classify(command)
+                and not untracked(body, cwd)
+            ):
                 loose = None  # `python train.py &` is wrapped whole below.
             if not refusal and loose == "detached":
                 refusal = USE_TH
@@ -179,6 +191,45 @@ def main(payload, codex=False, agy=False):
                 )
             )
         if tool != "Bash" or not (classify(command) or loose):
+            if (
+                tool == "Bash"
+                and session
+                and re.search(
+                    r"(?:^|[/\s;&|])th-(?:job-start|inbox-wait|inbox-peek)\.sh(?:\s|$)",
+                    command,
+                )
+            ):
+                from team_harness.session_route import valid_route_key
+
+                if valid_route_key(session):
+                    routed = (
+                        'if [ -z "${TH_SESSION_KEY:-}" ]; then export TH_SESSION_KEY='
+                        + shlex.quote(session)
+                        + "; fi; "
+                        + command
+                    )
+                    if agy:
+                        print(
+                            json.dumps(
+                                {
+                                    "decision": "allow",
+                                    "overwrite": {"CommandLine": routed},
+                                }
+                            )
+                        )
+                    else:
+                        result = {
+                            "hookEventName": event_name,
+                            "updatedInput": dict(inputs, command=routed),
+                        }
+                        if notices:
+                            result["additionalContext"] = "\n".join(notices)
+                        print(
+                            json.dumps(
+                                {"hookSpecificOutput": result}, ensure_ascii=False
+                            )
+                        )
+                    return
             emit_notices(notices, agy)
             return
     if tool != "Bash":
@@ -299,9 +350,21 @@ def main(payload, codex=False, agy=False):
         nudge = None if agy else waiter_nudge(payload)
         if nudge:
             reason = "\n".join([nudge, *messages])
-            print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
+            print(
+                json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False)
+            )
         elif messages:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse" if codex else event_name, "additionalContext": "\n".join(messages)}}, ensure_ascii=False))
+            print(
+                json.dumps(
+                    {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PostToolUse" if codex else event_name,
+                            "additionalContext": "\n".join(messages),
+                        }
+                    },
+                    ensure_ascii=False,
+                )
+            )
 
 
 def post_tool(payload, codex, agy, event_name):
@@ -339,14 +402,18 @@ def post_tool(payload, codex, agy, event_name):
         except (OSError, ValueError):
             event.exit_code = None
         event.ended_at = datetime.now(UTC).isoformat()
-        event.message = str(payload.get("tool_response", payload.get("error", "")))[:4096]
+        event.message = str(payload.get("tool_response", payload.get("error", "")))[
+            :4096
+        ]
         event.output_paths = [str(task / "logs/job.log")]
         results = run_post(event)
         state.unlink()
     if agy:
         print("{}")
         return []
-    return [r.message for r in (results or []) if r.name == "failure_recall" and r.message]
+    return [
+        r.message for r in (results or []) if r.name == "failure_recall" and r.message
+    ]
 
 
 def execute(task, command, owner=None, session=None, event_json=None):

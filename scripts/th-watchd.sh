@@ -296,6 +296,9 @@ while true; do
         continue
       fi
       deliver_verification "$task"
+      if [[ -f $task/.th_job_only && ! -e $task/worker.pid ]]; then
+        th_python -m team_harness.launch_pipeline deliver "$task" >/dev/null 2>&1 || true
+      fi
       watch_task_settled "$task" && continue
       inspect_task_event "$task" "$watch_dir" ".th_daemon" "$stall_sec" "" handle_daemon_event
       deliver_verification "$task"

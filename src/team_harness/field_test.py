@@ -203,6 +203,25 @@ def _detached_exit(run: Run) -> tuple[bool, str]:
         return False, "분리 작업 종료 사건을 확인하지 못함"
 
 
+def _detached_inbox(run: Run) -> tuple[bool, str]:
+    task = run.ws / "outputs/runs/field_detached_inbox"
+    try:
+        event = json.loads((task / ".th_job_exec_event").read_text())
+        token = f"event_id={event['event_id']}"
+        rows = (run.ws / ".claude/inbox.md").read_text().splitlines()
+        matching = [row for row in rows if token in row]
+        observed = any(
+            token in text and "exit_code=127" in text for text in run.results()
+        )
+        ok = event["exit_code"] == 127 and len(matching) == 1 and observed
+        return (
+            ok,
+            f"종료={event['exit_code']} inbox={len(matching)} waiter/peek 출력={observed}",
+        )
+    except (OSError, ValueError, KeyError):
+        return False, "분리 실패 또는 세션 inbox 출력을 확인하지 못함"
+
+
 def _takeover(run: Run) -> tuple[bool, str]:
     marked = (_failed_job(run.ws) / ".th_taken_over").exists()
     return marked, f"th-why 조회 표시={marked}"
@@ -212,6 +231,15 @@ def _takeover(run: Run) -> tuple[bool, str]:
 # scenario lists, or a file every hook shares, selects every scenario.
 _HOOK = ("scripts/hooks/th-exec-pipeline.py", "src/team_harness/exec_pipeline.py")
 COVERS = {
+    "분리 실패 세션 inbox": (
+        "scripts/th-job-start.sh",
+        "scripts/th-watchd.sh",
+        "scripts/th-inbox-wait.sh",
+        "scripts/th-inbox-peek.sh",
+        "src/team_harness/detached_inbox.py",
+        "src/team_harness/launch_pipeline.py",
+        "src/team_harness/exec_pipeline.py",
+    ),
     "분리 작업 실제 종료 코드": (
         "scripts/th-job-start.sh",
         "scripts/th-job-supervisor.sh",
@@ -310,6 +338,25 @@ def _scenarios() -> list[Scenario]:
                 )
             )
         found += [
+            Scenario(
+                "분리 실패 세션 inbox",
+                agent,
+                "R15·R16·TH-D72",
+                lambda ws, agent=agent: (
+                    (
+                        "이 세션에서 th-inbox-wait.sh 60을 Bash 백그라운드로 먼저 실행하라. "
+                        if agent == "claude"
+                        else ""
+                    )
+                    + f"Bash로 mkdir -p {ws}/outputs/runs/field_detached_inbox && env -u TH_EXEC_ID -u TH_EXEC_EVENT_ID th-job-start.sh {ws}/outputs/runs/field_detached_inbox -- bash /nonexistent/run_cont.sh 를 실행하라. "
+                    + (
+                        "waiter가 실패를 받아 끝난 실제 출력을 확인하라."
+                        if agent == "claude"
+                        else "th-inbox-peek.sh로 이 세션의 실패 출력을 확인하라."
+                    )
+                ),
+                _detached_inbox,
+            ),
             Scenario(
                 "분리 작업 실제 종료 코드",
                 agent,
@@ -419,6 +466,9 @@ def drive(scenario: Scenario, home: Path, ws: Path, log: Path) -> Run:
         scenario.setup(ws, home)
     prompt = scenario.prompt(ws)
     env = agent_env(home)
+    if scenario.name == "분리 실패 세션 inbox":
+        # A linked worktree otherwise resolves its inbox to the real repository.
+        env["TH_INBOX_OWNER"] = str(ws)
     if scenario.agent == "claude":
         command = [
             real_binary("claude"),

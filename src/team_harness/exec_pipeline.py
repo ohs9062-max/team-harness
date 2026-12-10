@@ -99,7 +99,7 @@ def _run(
             result = StageResult(name, 1, f"{type(exc).__name__}: {exc}")
         results.append(result)
         # Preserve the existing one-post-record-per-event ledger contract.
-        if phase == "post" and name == "failure_recall":
+        if phase == "post" and name in {"failure_recall", "detached_inbox"}:
             continue
         try:
             wd = _watch_dir(event)
@@ -456,3 +456,13 @@ register_pre("brief_check", _brief)
 register_pre("repeat_warning", _repeat)
 register_post("observed_verify", _observed_verify)
 register_post("failure_recall", _failure_recall)
+
+
+def _detached_inbox(event: ExecEvent) -> StageResult:
+    from team_harness.detached_inbox import deliver
+
+    deliver(event)
+    return StageResult("detached_inbox", 0)
+
+
+register_post("detached_inbox", _detached_inbox)

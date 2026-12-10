@@ -87,8 +87,10 @@ def test_auto_mode_is_told_instead_of_rewritten(tmp_path: Path) -> None:
 
     output = ask("python3 prep.py")
     assert '"deny"' in output and "--wait" in output and "updatedInput" not in output
-    assert ask("mkdir -p /j && th-job-start.sh /j --wait -- python3 prep.py") == "{}"
-    assert ask("th-inbox-wait.sh") == "{}"
+    assert "TH_SESSION_KEY" in ask(
+        "mkdir -p /j && th-job-start.sh /j --wait -- python3 prep.py"
+    )
+    assert "TH_SESSION_KEY" in ask("th-inbox-wait.sh")
 
 
 def test_background_tool_waits_are_left_alone() -> None:

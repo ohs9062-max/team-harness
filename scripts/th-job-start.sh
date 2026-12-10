@@ -16,6 +16,16 @@ log="$task/logs/job.log"
 if [[ ${1:-} == --log ]]; then [[ $# -ge 3 ]] || exit 2; log=$2; shift 2; fi
 [[ ${1:-} == -- && $# -ge 2 ]] || exit 2
 shift
+unset TH_JOB_INBOX_OWNER TH_JOB_INBOX_SESSION TH_JOB_INBOX_AGENT
+if (( ! wait_mode )) && [[ ${TH_ROLE:-} != worker && ! -e $task/worker.pid ]]; then
+  source "$script_dir/th-watch-lib.sh"
+  TH_JOB_INBOX_OWNER=$(project_owner "$PWD")
+  TH_JOB_INBOX_SESSION=$(th_session_key)
+  TH_JOB_INBOX_AGENT=unknown
+  if [[ -n ${CLAUDECODE:-} ]]; then TH_JOB_INBOX_AGENT=claude
+  elif [[ -n ${CODEX_HOME:-}${CODEX_THREAD_ID:-} ]]; then TH_JOB_INBOX_AGENT=codex; fi
+  export TH_JOB_INBOX_OWNER TH_JOB_INBOX_SESSION TH_JOB_INBOX_AGENT
+fi
 rm -f -- "$task/.th_job_detached" "$task/.th_job_exec_event" "$task/.th_job_supervisor" "$task/exit_code"
 if [[ -z ${TH_EXEC_ID:-} && -z ${TH_EXEC_EVENT_ID:-} ]]; then
   TH_PIPELINE_OUTPUT="$log" timeout 2s "$script_dir/th-env.sh" -m team_harness.launch_pipeline pre "$task" th_job_start "${1##*/}" "$@" >/dev/null 2>&1 || true
