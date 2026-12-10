@@ -10,6 +10,25 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
 
 
+def test_test_runner_clears_codex_session(tmp_path: Path) -> None:
+    probe = tmp_path / "test_session_probe.py"
+    probe.write_text(
+        "import os\n"
+        "def test_session_is_isolated():\n"
+        "    assert not os.environ.get('CODEX_THREAD_ID')\n"
+        "    assert not os.environ.get('CODEX_SESSION_ID')\n"
+    )
+    env = dict(os.environ, CODEX_THREAD_ID="outside", CODEX_SESSION_ID="outside")
+    result = subprocess.run(
+        [str(SCRIPTS / "th-test.sh"), "-q", str(probe)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def environment(tmp_path: Path) -> dict[str, str]:
     env = dict(os.environ)
     for key in (
