@@ -11,7 +11,6 @@ import sys
 import pytest
 
 from team_harness.failure_gate import gate
-from team_harness.failure_gate import note_lookup_output
 from team_harness.failure_gate import note_lookups
 
 HOOK = Path(__file__).resolve().parents[2] / "scripts/hooks/th-exec-pipeline.py"
@@ -146,36 +145,6 @@ def test_hook_refuses_for_every_agent(project: Path, agent: str) -> None:
     assert not call(RERUN)
 
 
-def test_echo_th_why_does_not_record_output(project: Path) -> None:
-    task = fail(project)
-    note_lookup_output(f"cat notes.txt; echo th-why {task}", f"작업: {task}", "s")
-    assert gate(project, RERUN, "s")
-
-
-def test_mixed_output_does_not_record_other_task(project: Path) -> None:
-    task = fail(project)
-    note_lookup_output("cat x; th-why.sh other", f"작업: {task}", "s")
-    assert gate(project, RERUN, "s")
-
-
-@pytest.mark.parametrize(
-    ("command", "recorded"),
-    [
-        ("echo 'th-why job'", False),
-        ("echo job # th-why job", False),
-        ("echo job\n/path/th-why.sh job", True),
-        ("echo job # comment\nth-why job", True),
-        ("echo job && th-why.sh job", True),
-    ],
-)
-def test_lookup_output_command_boundaries(
-    project: Path, command: str, recorded: bool
-) -> None:
-    task = fail(project)
-    note_lookup_output(command, f"작업: {task}", "s")
-    assert (gate(project, RERUN, "s") is None) is recorded
-
-
 def test_grouped_actual_lookups_release_only_read_failures(project: Path) -> None:
     from team_harness.state_index import SCHEMA
 
@@ -210,9 +179,9 @@ def test_grouped_actual_lookups_release_only_read_failures(project: Path) -> Non
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_post_hook_records_real_output_with_hook_session(
-    project: Path, agent: str
-) -> None:
+def test_printed_task_line_does_not_release_failure(project: Path, agent: str) -> None:
+    # Second verifier counterexample: output that merely looks like th-why
+    # output must not count as a lookup; only th-why itself records one.
     task = fail(project)
     payload = {
         "hook_event_name": "PostToolUse",
@@ -220,8 +189,8 @@ def test_post_hook_records_real_output_with_hook_session(
         "tool_use_id": "1",
         "cwd": str(project),
         "tool_name": "Bash",
-        "tool_input": {"command": 'for d in job; do th-why.sh "runs/$d"; done'},
-        "tool_response": {"stdout": f"작업: {task}\n상태: failed\n"},
+        "tool_input": {"command": f"false && th-why.sh job; printf '작업: {task}\\n'"},
+        "tool_response": {"stdout": f"작업: {task}\n"},
     }
     subprocess.run(
         [sys.executable, str(HOOK), *(["--codex"] if agent == "codex" else [])],
@@ -230,6 +199,32 @@ def test_post_hook_records_real_output_with_hook_session(
         capture_output=True,
         check=True,
         env={**os.environ, "TH_HARNESS_SRC": str(HOOK.parents[2] / "src")},
+    )
+    assert gate(project, RERUN, "hook-session")
+
+
+@pytest.mark.parametrize("var", ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"])
+def test_th_why_records_agent_session_beside_pane_key(project: Path, var: str) -> None:
+    from team_harness.state_index import SCHEMA
+
+    task = fail(project, "job")
+    with sqlite3.connect(os.environ["TH_WATCH_DIR"] + "/th.db") as db:
+        db.executescript(SCHEMA)
+        db.execute("INSERT INTO tasks(task, task_key) VALUES (?, ?)", (task, "job"))
+    env = {
+        **os.environ,
+        "ORCA_PANE_KEY": "pane",
+        var: "hook-session",
+        "PATH": f"{HOOK.parents[1]}:{os.environ['PATH']}",
+    }
+    subprocess.run(
+        'th-why.sh "runs/job"',
+        shell=True,
+        cwd=project,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
     )
     assert gate(project, RERUN, "hook-session") is None
     assert gate(project, RERUN, "other-session")

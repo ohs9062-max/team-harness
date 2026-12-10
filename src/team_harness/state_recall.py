@@ -734,6 +734,14 @@ def connect() -> sqlite3.Connection:
     return db
 
 
+_LOOKUP_SESSION_VARS = (
+    "CLAUDE_CODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "ORCA_PANE_KEY",
+    "TH_SESSION_KEY",
+)
+
+
 def why(target: str, limit: int = 30, *, readonly: bool = False) -> str:
     path = watch_dir() / "th.db"
     connection = (
@@ -855,10 +863,13 @@ def why(target: str, limit: int = 30, *, readonly: bool = False) -> str:
                 if re.search(r"error|fail|exception|오류|실패", line, re.I)
             )
         from team_harness.failure_gate import note_lookup
-        from team_harness.session_route import th_session_key
 
         if not readonly:
-            note_lookup(task, th_session_key(os.environ))
+            # The hook gates on the agent's own session id, which may differ
+            # from the routing key (ORCA_PANE_KEY comes first there).
+            for name in _LOOKUP_SESSION_VARS:
+                if os.environ.get(name):
+                    note_lookup(task, os.environ[name])
         result = "\n".join(lines[:limit])
         if getattr(db, "update_skipped", False):
             result += f"\n{_SKIPPED_UPDATE}"

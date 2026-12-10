@@ -76,64 +76,6 @@ def note_lookup(task: str, session: str) -> None:
         pass
 
 
-def note_lookup_output(command: str, output: object, session: str) -> None:
-    """Record task paths printed by real th-why invocations in a tool result."""
-    if "th-why" not in command or not isinstance(output, (str, dict)):
-        return
-    # Keep comment-ending newlines as command boundaries without treating quoted
-    # hash characters as comments.
-    chars = list(command)
-    quote = ""
-    escaped = False
-    comment = False
-    for i, char in enumerate(chars):
-        if comment:
-            if char == "\n":
-                comment = False
-            else:
-                chars[i] = " "
-        elif escaped:
-            escaped = False
-        elif char == "\\" and quote != "'":
-            escaped = True
-        elif quote:
-            if char == quote:
-                quote = ""
-        elif char in ("'", '"'):
-            quote = char
-        elif char == "#" and (i == 0 or command[i - 1] in " \t\r\n;|&"):
-            chars[i] = " "
-            comment = True
-    lexer = shlex.shlex("".join(chars), posix=False, punctuation_chars=";|&\n")
-    lexer.commenters = ""
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
-    try:
-        at_start = True
-        found = False
-        for word in lexer:
-            if word in (";", "&&", "||", "|", "\n"):
-                at_start = True
-            elif at_start and word in ("do", "then"):
-                continue
-            elif at_start:
-                if word in ("th-why", "th-why.sh") or word.endswith("/th-why.sh"):
-                    found = True
-                    break
-                at_start = False
-        if not found:
-            return
-    except ValueError:
-        return
-    if isinstance(output, dict):
-        output = output.get("stdout", "")
-    if not isinstance(output, str):
-        return
-    for line in output.splitlines():
-        if line.startswith("작업: /") and Path(line[4:]).name in command:
-            note_lookup(line[4:], session)
-
-
 def note_lookups(directory: str | Path, command: str, session: str) -> None:
     """Remember which tasks this session looked up with th-why."""
     if not session or "th-why" not in command:
