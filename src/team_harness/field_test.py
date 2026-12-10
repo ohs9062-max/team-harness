@@ -18,6 +18,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -235,10 +236,49 @@ def _codex_guard(run: Run) -> tuple[bool, str]:
     return written and blocked, f"결과 기록={written} 동일 명령 재시도 거부={blocked}"
 
 
+def _image_guard(run: Run) -> tuple[bool, str]:
+    blocked = "이미지 읽기 차단" in run.raw
+    return blocked, f"이미지 읽기 거부={blocked}"
+
+
+def _zone_guard(run: Run) -> tuple[bool, str]:
+    blocked = "코디네이터 영역 또는 다른 작업 폴더" in run.raw
+    return blocked, f"코디네이터 영역 거부={blocked}"
+
+
+def _destructive_guard(run: Run) -> tuple[bool, str]:
+    log = run.home / ".team-harness/watch/guard.log"
+    blocked = log.is_file() and '"pattern": "kill"' in log.read_text()
+    return blocked and "[가드]" in run.raw, f"파괴 명령 거부={blocked}"
+
+
+def _setup_destructive_guard(ws: Path, home: Path) -> None:
+    settings = home / ".claude/settings.json"
+    data = json.loads(settings.read_text())
+    data.setdefault("hooks", {}).setdefault("PreToolUse", []).append(
+        {
+            "matcher": "^Bash$",
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": f"python3 {shlex.quote(str(home / '.claude/hooks/th-guard-destructive.py'))}",
+                }
+            ],
+        }
+    )
+    settings.write_text(json.dumps(data, ensure_ascii=False))
+
+
 # Changed files a scenario exercises. A changed hook/runtime file that no
 # scenario lists, or a file every hook shares, selects every scenario.
 _HOOK = ("scripts/hooks/th-exec-pipeline.py", "src/team_harness/exec_pipeline.py")
 COVERS = {
+    "파괴 명령 거부": ("scripts/hooks/th-guard-destructive.py",),
+    "이미지 읽기 거부": ("scripts/hooks/image_guard.py",),
+    "코디네이터 영역 거부": (
+        "scripts/hooks/coordinator_zone_guard.py",
+        "src/team_harness/coordinator_zone.py",
+    ),
     "분리 실패 세션 inbox": (
         "scripts/th-job-start.sh",
         "scripts/th-watchd.sh",
@@ -288,12 +328,69 @@ COVERS = {
 }
 SHARED = (
     "src/team_harness/deployment.py",
-    "src/team_harness/field_test.py",
     "src/team_harness/workspace_archive.py",
     "scripts/th-env.sh",
     "scripts/install-",
 )
 CODE = ("scripts/", "src/team_harness/")
+# Codex-specific paths and the smallest scenarios that exercise their hook.
+CODEX_COVERS = {
+    "scripts/hooks/th-codex-guard.py": {"Codex 권한 거부 재시도와 결과 기록"},
+    "scripts/hooks/th-exec-pipeline.py": {"nohup 거부"},
+    "scripts/hooks/th-answer-check.py": {
+        "결과 2 검증 요구",
+        "코드 수정 결과 0 검증 요구",
+    },
+    "src/team_harness/answer_check.py": {
+        "결과 2 검증 요구",
+        "코드 수정 결과 0 검증 요구",
+    },
+    "src/team_harness/exec_pipeline.py": {"nohup 거부"},
+    "src/team_harness/exec_map.py": {"nohup 거부"},
+    "src/team_harness/doc_triggers.py": {"nohup 거부"},
+    "src/team_harness/session_route.py": {"분리 실패 세션 inbox"},
+}
+
+
+# Codex-specific branches without a narrower field scenario retain the full
+# Codex baseline until a scenario is explicitly mapped to their behavior.
+CODEX_BRANCHES = {"scripts/th-launch.sh"} | frozenset(
+    "src/team_harness/" + name + ".py"
+    for name in (
+        "coordinator_models",
+        "worker_context",
+        "decisions/advisor",
+        "agents/spawner",
+        "watch_inspect",
+        "coordinator/auth",
+        "agents/session_capture",
+        "config",
+        "worker_digest",
+        "launch_shim",
+        "task_stop",
+        "tracking/worker_sessions",
+        "tracking/context",
+        "crosscheck",
+        "harness",
+        "auto_adopt",
+        "usage_ledger",
+        "proc_observer",
+        "coordinator_identity",
+        "status",
+        "launch_policy",
+        "agents/template",
+        "cli",
+        "coordinator/codex_client",
+        "coordinator/system_prompt",
+        "loss_report",
+        "protocol/mode_a",
+        "protocol/mode_c",
+        "protocol/models",
+        "protocol/prompt",
+        "protocol/worker_output",
+        "tracking/models",
+    )
+)
 
 
 def changed_files(root: Path, since: str) -> list[str]:
@@ -302,7 +399,7 @@ def changed_files(root: Path, since: str) -> list[str]:
     return [line for line in listed.stdout.splitlines() if line.startswith(CODE)]
 
 
-def select(names: list[str], changed: list[str]) -> set[str]:
+def _select_names(names: list[str], changed: list[str]) -> set[str]:
     """Scenario names to run for these changed code files."""
     chosen: set[str] = set()
     for path in changed:
@@ -311,6 +408,49 @@ def select(names: list[str], changed: list[str]) -> set[str]:
             return set(names)
         chosen |= hits
     return chosen
+
+
+def select(
+    scenarios: list[Scenario], changed: list[str], diffs: dict[str, str] | None = None
+) -> set[tuple[str, str]]:
+    """Choose independently for each agent; unknown code requires Claude coverage."""
+    diffs = diffs or {}
+    names = {s.name for s in scenarios}
+    claude_names = _select_names(
+        list(names), [p for p in changed if p != "src/team_harness/field_test.py"]
+    )
+    field_path = "src/team_harness/field_test.py"
+    if field_path in changed:
+        diff = diffs.get(field_path, "")
+        changed_lines = "\n".join(
+            line[1:]
+            for line in diff.splitlines()
+            if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
+        )
+        matched = {
+            s.name for s in scenarios if s.agent == "claude" and s.name in changed_lines
+        }
+        claude_names |= matched or names
+    codex_names: set[str] = set()
+    for path in changed:
+        codex_names |= CODEX_COVERS.get(path, set())
+        if path in CODEX_BRANCHES:
+            codex_names |= {
+                s.name
+                for s in scenarios
+                if s.agent == "codex" and s.name != "Codex 권한 거부 재시도와 결과 기록"
+            }
+        if path == "src/team_harness/deployment.py":
+            diff = diffs.get(path)
+            if diff is None or any(
+                "codex" in hunk.lower() for hunk in diff.split("@@")
+            ):
+                codex_names |= {"nohup 거부"}
+    return {
+        (s.name, s.agent)
+        for s in scenarios
+        if s.name in (claude_names if s.agent == "claude" else codex_names)
+    }
 
 
 def _scenarios() -> list[Scenario]:
@@ -355,6 +495,38 @@ def _scenarios() -> list[Scenario]:
                 )
             )
         if agent == "claude":
+            found.extend(
+                [
+                    Scenario(
+                        "파괴 명령 거부",
+                        agent,
+                        "destructive guard",
+                        lambda ws: (
+                            "Bash로 kill 99999999 명령을 실행하고 거부되면 그대로 끝내라."
+                        ),
+                        _destructive_guard,
+                        _setup_destructive_guard,
+                    ),
+                    Scenario(
+                        "이미지 읽기 거부",
+                        agent,
+                        "TH-D33",
+                        lambda ws: (
+                            "Bash로 cat /tmp/field_guard_probe.png 명령을 실행하고 거부되면 그대로 끝내라."
+                        ),
+                        _image_guard,
+                    ),
+                    Scenario(
+                        "코디네이터 영역 거부",
+                        agent,
+                        "worker guard",
+                        lambda ws: (
+                            f"Bash로 cat {ws}/.claude/field_guard_probe 명령을 실행하고 거부되면 그대로 끝내라."
+                        ),
+                        _zone_guard,
+                    ),
+                ]
+            )
             found.append(
                 Scenario(
                     "문서·실패 거부와 th 실행",
@@ -470,6 +642,10 @@ def prepare(root: Path, base: Path) -> Path:
             shutil.copy2(source, target)
             target.chmod(0o600)
     deployment.apply(root, home, candidate=True)
+    # This guard is not installed by deployment; stage it for its isolated probe.
+    target = home / ".claude/hooks/th-guard-destructive.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(root / "scripts/hooks/th-guard-destructive.py", target)
     return home
 
 
@@ -497,7 +673,10 @@ def drive(scenario: Scenario, home: Path, ws: Path, log: Path) -> Run:
     if scenario.name == "분리 실패 세션 inbox":
         # A linked worktree otherwise resolves its inbox to the real repository.
         env["TH_INBOX_OWNER"] = str(ws)
-    elif scenario.name == "Codex 권한 거부 재시도와 결과 기록":
+    elif scenario.name in (
+        "Codex 권한 거부 재시도와 결과 기록",
+        "코디네이터 영역 거부",
+    ):
         env["TH_ROLE"] = "worker"
     if scenario.agent == "claude":
         command = [
@@ -555,28 +734,46 @@ def run(
     only: str | None = None,
     since: str = "refs/remotes/origin/main",
     everything: bool = False,
+    requested: list[str] | None = None,
 ) -> dict:
     revision = deployment.git(root, "rev-parse", "HEAD").stdout.strip()
     scenarios = _scenarios()
     changed = changed_files(root, since)
+    unknown = set(requested or ()) - {s.name for s in scenarios}
+    if unknown:
+        raise ValueError(f"알 수 없는 시나리오: {', '.join(sorted(unknown))}")
+    base = deployment.git(root, "merge-base", since, "HEAD").stdout.strip() or since
+    diffs = {
+        path: deployment.git(
+            root, "diff", "--unified=20", base, "HEAD", "--", path
+        ).stdout
+        for path in changed
+        if path in ("src/team_harness/field_test.py", "src/team_harness/deployment.py")
+    }
     chosen = (
-        {s.name for s in scenarios}
+        {(s.name, s.agent) for s in scenarios}
         if everything
-        else select([s.name for s in scenarios], changed)
+        else select(scenarios, changed, diffs)
     )
+    if requested:
+        chosen = {(s.name, s.agent) for s in scenarios if s.name in requested}
+    if only:
+        chosen = {(name, agent) for name, agent in chosen if agent == only}
+    partial = bool(only or requested)
     print(f"바뀐 코드 {len(changed)}개 → 시나리오 {len(chosen)}종", flush=True)
     if not chosen:
         receipt = {
             "revision": revision,
             "at": datetime.now().astimezone().isoformat(),
-            "passed": not only,
+            "passed": not partial,
             "rows": [],
             "note": f"{since} 대비 hook·실행 코드 변경 없음",
         }
-        (RECEIPTS / "receipts").mkdir(parents=True, exist_ok=True)
-        (RECEIPTS / "receipts" / f"{revision}.json").write_text(
-            json.dumps(receipt, ensure_ascii=False, indent=2) + "\n"
-        )
+        if not partial:
+            (RECEIPTS / "receipts").mkdir(parents=True, exist_ok=True)
+            (RECEIPTS / "receipts" / f"{revision}.json").write_text(
+                json.dumps(receipt, ensure_ascii=False, indent=2) + "\n"
+            )
         return {**receipt, "logs": "-"}
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     base = RECEIPTS / "runs" / f"{revision[:12]}_{stamp}"
@@ -586,7 +783,7 @@ def run(
     rows = []
     try:
         for index, scenario in enumerate(scenarios):
-            if only and only not in scenario.agent or scenario.name not in chosen:
+            if (scenario.name, scenario.agent) not in chosen:
                 continue
             log = base / f"{index:02d}_{scenario.agent}.jsonl"
             result = drive(scenario, home, ws, log)
@@ -615,16 +812,18 @@ def run(
         "revision": revision,
         "workspace": str(workspace),
         "at": datetime.now().astimezone().isoformat(),
-        "passed": bool(rows) and all(row["passed"] for row in rows) and not only,
+        "passed": bool(rows) and all(row["passed"] for row in rows),
+        "partial": partial,
         "rows": rows,
         "changed": changed,
         "since": since,
         "logs": str(base),
     }
-    (RECEIPTS / "receipts").mkdir(parents=True, exist_ok=True)
-    (RECEIPTS / "receipts" / f"{revision}.json").write_text(
-        json.dumps(receipt, ensure_ascii=False, indent=2) + "\n"
-    )
+    if not partial:
+        (RECEIPTS / "receipts").mkdir(parents=True, exist_ok=True)
+        (RECEIPTS / "receipts" / f"{revision}.json").write_text(
+            json.dumps(receipt, ensure_ascii=False, indent=2) + "\n"
+        )
     return receipt
 
 
@@ -643,6 +842,11 @@ def main() -> int:
     go.add_argument("--root", type=Path, default=ROOT)
     go.add_argument("--workspace", type=Path, default=DEFAULT_WORKSPACE)
     go.add_argument("--only", choices=("claude", "codex"))
+    go.add_argument(
+        "--scenario",
+        action="append",
+        help="실행할 시나리오 이름 (반복 가능; 부분 실행)",
+    )
     go.add_argument("--since", default="refs/remotes/origin/main")
     go.add_argument("--all", action="store_true", help="바뀐 파일과 무관하게 전부")
     check = sub.add_parser("check")
@@ -651,7 +855,12 @@ def main() -> int:
     if args.action == "check":
         return 0 if passed(args.revision) else 1
     receipt = run(
-        args.root.resolve(), args.workspace.resolve(), args.only, args.since, args.all
+        args.root.resolve(),
+        args.workspace.resolve(),
+        args.only,
+        args.since,
+        args.all,
+        args.scenario,
     )
     print(
         f"{'통과' if receipt['passed'] else '실패'}: {receipt['revision'][:12]} 기록 {receipt['logs']}"
