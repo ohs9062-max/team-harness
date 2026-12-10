@@ -66,7 +66,8 @@ def denied_response(response):
         for key in ('exit_code', 'exitCode', 'returncode'):
             if key in response:
                 return str(response[key]) != '0'
-    match = re.search(r'(?:exit(?:ed with)? (?:code|status))\s*[:=]?\s*(-?\d+)', text, re.I)
+    # Codex code mode nests the shell result as JSON text: "exit_code":1.
+    match = re.search(r'exit(?:ed with)?[ _](?:code|status)\\*"?\s*[:=]?\s*(-?\d+)', text, re.I)
     if match:
         return int(match.group(1)) != 0
     # Explicit approval rejections may not carry a process exit code.

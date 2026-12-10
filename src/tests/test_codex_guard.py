@@ -259,3 +259,19 @@ def test_unread_session_labels(tmp_path: Path) -> None:
     assert watched.returncode == 124
     assert f"ℹ Codex 창 확인 필요: {owner} 1건" in watched.stdout
     assert "⚠ 알림 미수신:" not in watched.stdout
+
+
+def test_codex_code_mode_nested_exit_code(tmp_path: Path) -> None:
+    # Real Codex code-mode PostToolUse text (field test 2026-12-10 12:20).
+    worker = {"TH_ROLE": "worker"}
+    command = "bash -c 'echo Permission denied >&2; exit 1'"
+    nested = (
+        "Script completed\nWall time 0.1 seconds\nOutput:\n"
+        '{"chunk_id":"966416","exit_code":1,"output":"Permission denied\\n"}'
+    )
+    run(tmp_path, command, "PostToolUse", nested, env=worker)
+    assert run(tmp_path, command, env=worker)
+    ok = nested.replace('"exit_code":1', '"exit_code":0')
+    other = "python3 -c \"print('Permission denied')\""
+    run(tmp_path, other, "PostToolUse", ok, env=worker)
+    assert not run(tmp_path, other, env=worker)
