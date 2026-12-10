@@ -97,11 +97,33 @@ USE_TH_WAIT = (
 )
 
 
-WAITER_WARNING = re.compile(r"\[th-launch\] 경고: (\S+) 코디네이터 inbox 대기 없음")
+WAITER_WARNING = re.compile(r"\[th-launch\] 경고: (.+?) 코디네이터 inbox 대기 없음")
 
 
 def waiter_nudge(payload):
     """th-launch already detects a coordinator without an inbox waiter; act on it."""
+    command = payload.get("tool_input", {}).get("command", "")
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    at_start = True
+    for token in tokens:
+        if token and all(char in ";&|()" for char in token):
+            at_start = True
+        elif at_start and (
+            token in ("env", "command", "exec", "bash", "sh")
+            or re.match(r"^[A-Za-z_][A-Za-z_0-9]*=", token)
+        ):
+            continue
+        elif at_start:
+            if Path(token).name in ("th-launch", "th-launch.sh"):
+                break
+            at_start = False
+    else:
+        return None
     response = json.dumps(payload.get("tool_response", ""), ensure_ascii=False)
     match = WAITER_WARNING.search(response)
     if not match:

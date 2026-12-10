@@ -9,8 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from team_harness import observation_events
 from team_harness.internal_python import command
-from team_harness.observation_events import _append as append_notice
 from team_harness.quota_lock import active
 from team_harness.result_guard import read_text
 from team_harness.result_guard import task_code
@@ -20,10 +20,10 @@ from team_harness.workspace_archive import watch_dir
 
 
 def _append(owner: str, session: str, message: str) -> None:
-    path = Path(owner)
+    path = Path(observation_events.inbox_owner(owner))
     if path.is_absolute() and path.is_dir():
         (path / ".claude").mkdir(exist_ok=True)
-        append_notice(owner, session, message, broadcast=True)
+        observation_events._append(str(path), session, message, broadcast=True)
 
 
 def _experiment(task: Path) -> bool:

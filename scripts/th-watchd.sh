@@ -158,6 +158,7 @@ realert_unread_inboxes() {
 
 handle_daemon_event() {
   local task=$1 event_type=$2 summary=$3 v_res=$4 owner=$5
+  [[ -z $owner ]] || owner=$(project_owner "$owner")
   local name=${task#"$HOME"/}
   local now_time
   now_time=$(date '+%F %R')

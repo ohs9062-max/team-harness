@@ -195,14 +195,14 @@ def test_background_tool_really_runs_through_th(tmp_path: Path) -> None:
 
 def test_launch_without_waiter_is_sent_back(tmp_path: Path) -> None:
     # robot3: 51 of 70 launches since 11-25 ran with no inbox waiter.
-    def post(stderr: str, *args: str) -> str:
+    def post(stderr: str, *args: str, command: str = "th-launch.sh /w codex /r") -> str:
         payload = {
             "hook_event_name": "PostToolUse",
             "session_id": "s",
             "tool_use_id": "t",
             "cwd": str(tmp_path),
             "tool_name": "Bash",
-            "tool_input": {"command": "th-launch.sh /w codex /r"},
+            "tool_input": {"command": command},
             "tool_response": {"stdout": "", "stderr": stderr},
         }
         env = {
@@ -230,4 +230,16 @@ def test_launch_without_waiter_is_sent_back(tmp_path: Path) -> None:
     assert output["decision"] == "block"
     assert "cd /home/x/proj && th-inbox-wait.sh" in output["reason"]
     assert post("started worker") == ""
+    assert (
+        "cd '/home/x/my proj' && th-inbox-wait.sh"
+        in json.loads(post(warning))["reason"]
+    )
+    ordinary_warning = (
+        "[th-launch] 경고: /home/x/proj 코디네이터 inbox 대기 없음 — 사건이"
+    )
+    assert post(ordinary_warning, command="grep th-launch.sh logfile") == ""
+    assert post(ordinary_warning, command="cd /tmp && th-inbox-wait.sh") == ""
+    assert "block" in post(
+        ordinary_warning, command="cd /tmp && bash /x/th-launch.sh task"
+    )
     assert "block" not in post(warning, "--agy")

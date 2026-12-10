@@ -249,6 +249,7 @@ cleanup_inbox_waiter_registry() {
 
 inbox_waiter_registered() {
   local owner=$1 registry entry pid legacy key session
+  owner=$(project_owner "$owner")
   session=$(th_session_key)
   registry="$owner/.claude/.inbox_wait.d"
   cleanup_inbox_waiter_registry "$owner"

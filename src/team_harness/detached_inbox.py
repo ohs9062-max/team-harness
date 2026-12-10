@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 
 from team_harness.exec_pipeline import ExecEvent
+from team_harness.observation_events import inbox_owner
 from team_harness.session_route import valid_route_key
 from team_harness.workspace_archive import watch_dir
 
@@ -30,6 +31,7 @@ def deliver(event: ExecEvent) -> None:
         return
     if not isinstance(session, str) or not valid_route_key(session):
         return
+    owner = inbox_owner(owner)
     if not event.event_id or any(c not in "0123456789abcdef" for c in event.event_id):
         return
     inbox_dir = Path(owner) / ".claude"

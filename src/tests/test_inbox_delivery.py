@@ -48,6 +48,112 @@ def test_resolve_launch_owner_uses_task_repo_and_reports_pwd_mismatch(
     assert str(repo_a.resolve()) in result.stderr
 
 
+def test_worktree_event_and_waiter_share_inbox(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from team_harness.observation_events import _append
+    from team_harness.observation_events import inbox_owner
+
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    _init_repo(main)
+    _run(
+        "git",
+        "-C",
+        str(main),
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "init",
+    )
+    _run("git", "-C", str(main), "worktree", "add", "-qb", "linked", str(linked))
+    task = linked / "outputs" / "task"
+    task.mkdir(parents=True)
+    (main / ".claude").mkdir()
+    (linked / ".claude").mkdir()
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
+    env = _waiter_env("session-a")
+    waiter = subprocess.Popen(
+        [str(SCRIPTS / "th-inbox-wait.sh"), "10"],
+        cwd=main,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        registry = main / ".claude/.inbox_wait.d" / str(waiter.pid)
+        deadline = time.monotonic() + 5
+        while not registry.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert registry.exists()
+        _run(
+            "bash",
+            "-c",
+            'source "$1"; owner=$(resolve_launch_owner "$2" "$3" "$4"); inbox_waiter_registered "$owner"',
+            "bash",
+            str(SCRIPTS / "th-watch-lib.sh"),
+            str(task),
+            str(linked),
+            str(main),
+            env=env,
+        )
+        _append(str(linked), "session-a", "WORKTREE_EVENT")
+        out, _ = waiter.communicate(timeout=10)
+        assert "WORKTREE_EVENT" in out
+        assert "WORKTREE_EVENT" in (main / ".claude/inbox.md").read_text()
+        assert not (linked / ".claude/inbox.md").exists()
+        assert inbox_owner(str(main)) == str(main)
+        override = tmp_path / "override"
+        monkeypatch.setenv("TH_INBOX_OWNER", str(override))
+        assert inbox_owner(str(linked)) == str(override)
+    finally:
+        if waiter.poll() is None:
+            waiter.terminate()
+            waiter.wait(timeout=3)
+
+
+def test_watchd_stopped_worktree_event_uses_main_inbox(tmp_path: Path) -> None:
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    _init_repo(main)
+    _run(
+        "git",
+        "-C",
+        str(main),
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "init",
+    )
+    _run("git", "-C", str(main), "worktree", "add", "-qb", "linked", str(linked))
+    task = linked / "task"
+    task.mkdir()
+    (task / ".th_owner").write_text(str(linked))
+    (task / "STOPPED_BY_USER").write_text("requested")
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    (watch / "tasks.txt").write_text(f"{task}\n")
+    env = _waiter_env("session-a")
+    env.update(
+        TH_WATCH_DIR=str(watch),
+        TH_ONCE="1",
+        TH_POLL_SEC="1",
+        TEAM_HARNESS_JEV="0",
+        TH_JEV_WATCH="off",
+    )
+    env.pop("TH_INBOX_OWNER", None)
+    _run("bash", str(SCRIPTS / "th-watchd.sh"), env=env, timeout=30)
+    assert "사용자 정지" in (main / ".claude/inbox.md").read_text()
+    assert not (linked / ".claude/inbox.md").exists()
+
+
 def test_duplicate_waiter_and_stale_cleanup(tmp_path: Path) -> None:
     owner = tmp_path / "owner"
     _init_repo(owner)

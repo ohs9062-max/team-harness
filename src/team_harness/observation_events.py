@@ -75,9 +75,38 @@ def coordinator_workspace(
     return workspace
 
 
+def inbox_owner(workspace: str) -> str:
+    """Match the shell project_owner rule while preserving the task owner."""
+    override = os.environ.get("TH_INBOX_OWNER")
+    if override:
+        return override
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                workspace,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        common = Path(result.stdout.strip())
+        if common.name == ".git":
+            return str(common.parent)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return workspace
+
+
 def _append(
     workspace: str, session: str, message: str, *, broadcast: bool = False
 ) -> None:
+    workspace = inbox_owner(workspace)
     owner = Path(workspace)
     if not owner.is_absolute() or not owner.is_dir():
         return

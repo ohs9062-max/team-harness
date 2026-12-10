@@ -250,8 +250,9 @@ else
   done
 fi
 journal_append
+inbox_owner=$(project_owner "$journal_workspace")
 if [[ $session_agent != codex ]] && ! inbox_waiter_registered "$journal_workspace"; then
-  printf '[th-launch] 경고: %s 코디네이터 inbox 대기 없음 — 사건이 전달되지 않을 수 있음\n' "$journal_workspace" >&2
+  printf '[th-launch] 경고: %s 코디네이터 inbox 대기 없음 — 사건이 전달되지 않을 수 있음\n' "$inbox_owner" >&2
   printf '%s | 경고 | inbox-wait 없음 | %s\n' "$(date '+%F %R')" "$task_dir" >> "$journal_log"
 fi
 mkdir -p "$watch_dir"; touch "$watch_dir/tasks.txt"
@@ -294,9 +295,9 @@ printf '%s\n' "$session_agent" > "$task_dir/.th_session_agent"
 printf '%s\n' "$journal_workspace" > "$task_dir/.th_owner"
 session_key=$(th_session_key)
 th_python "$script_dir/th-coordinator.py" "$PPID" "$session_key" "$task_dir/.th_coordinator.json"
-mkdir -p "$journal_workspace/.claude"
-touch "$journal_workspace/.claude/inbox.md"
-th_python "$script_dir/th-inbox-read.py" "$journal_workspace" 1 init || exit 2
+mkdir -p "$inbox_owner/.claude"
+touch "$inbox_owner/.claude/inbox.md"
+th_python "$script_dir/th-inbox-read.py" "$inbox_owner" 1 init || exit 2
 if [[ -n $session_key ]]; then
   printf '%s\n' "$session_key" > "$task_dir/.th_session"
 else
@@ -479,7 +480,6 @@ flock -u "$launch_lock_fd"
 exec {launch_lock_fd}>&-
 printf 'launched [%s] pid %s → %s\n' "$worker_type" "$(<"$task_dir/worker.pid")" "$task_dir"
 
-inbox_owner="$journal_workspace"
 if inbox_waiter_registered "$inbox_owner"; then
   printf '[th-launch] th-inbox-wait 실행 중\n'
 fi

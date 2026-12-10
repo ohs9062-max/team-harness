@@ -242,7 +242,9 @@ def test_waiter_nudge_keeps_wrapped_job_ledger(
         "[th-launch] 경고: /w 코디네이터 inbox 대기 없음 — 사건이 전달되지 않을 수 있음"
     )
     payload.update(
-        hook_event_name="PostToolUse", tool_response={"stdout": "", "stderr": warning}
+        hook_event_name="PostToolUse",
+        tool_input={"command": "th-launch.sh /w codex /r"},
+        tool_response={"stdout": "", "stderr": warning},
     )
     hook.main(payload)
     output = json.loads(capsys.readouterr().out)
