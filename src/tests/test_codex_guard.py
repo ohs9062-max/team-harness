@@ -14,7 +14,7 @@ def run(
     tmp_path: Path,
     command: str = "true",
     event: str = "PreToolUse",
-    output: str = "",
+    output: object = "",
     env: dict[str, str] | None = None,
     raw: str | None = None,
     session: str = "test",
@@ -66,7 +66,12 @@ def test_polling_window(tmp_path: Path) -> None:
 
 
 def test_denial_and_fail_open(tmp_path: Path) -> None:
-    assert not run(tmp_path, "cat /tmp/a", "PostToolUse", "permission denied")
+    assert not run(
+        tmp_path,
+        "cat /tmp/a",
+        "PostToolUse",
+        {"exit_code": 1, "output": "permission denied"},
+    )
     assert run(tmp_path, "cat /tmp/a")
     assert not run(tmp_path, "cat /tmp/b")
     assert not run(tmp_path, "sleep 100", env={"TH_CODEX_GUARD": "off"})
@@ -111,17 +116,74 @@ def test_prompt_resets_polling(tmp_path: Path) -> None:
 
 
 def test_prompt_resets_denial(tmp_path: Path) -> None:
-    assert not run(tmp_path, "cat /tmp/a", "PostToolUse", "permission denied")
+    assert not run(
+        tmp_path,
+        "cat /tmp/a",
+        "PostToolUse",
+        {"exit_code": 1, "output": "permission denied"},
+    )
     assert run(tmp_path, "cat /tmp/a")
     assert not run(tmp_path, event="UserPromptSubmit")
     assert not run(tmp_path, "cat /tmp/a")
 
 
 def test_sessions_are_isolated(tmp_path: Path) -> None:
-    run(tmp_path, "cat /tmp/a", "PostToolUse", "permission denied", session="one")
+    run(
+        tmp_path,
+        "cat /tmp/a",
+        "PostToolUse",
+        {"exit_code": 1, "output": "permission denied"},
+        session="one",
+    )
     assert not run(tmp_path, "cat /tmp/a", session="two")
     run(tmp_path, event="UserPromptSubmit", session="two")
     assert run(tmp_path, "cat /tmp/a", session="one")
+
+
+def test_success_output_and_distinct_heredoc(tmp_path: Path) -> None:
+    worker = {"TH_ROLE": "worker"}
+    first = "python3 - <<'PY'\nprint('Permission denied')\nPY"
+    second = "cat > x.py <<'PY'\nprint('Permission denied')\nPY"
+    assert not run(
+        tmp_path,
+        first,
+        "PostToolUse",
+        {"exit_code": 0, "output": "Permission denied"},
+        env=worker,
+    )
+    assert not run(tmp_path, first, env=worker)
+    assert not run(tmp_path, second, env=worker)
+    assert not run(tmp_path, "echo 이유 > /tmp/task/FAILED", env=worker)
+    assert not run(
+        tmp_path,
+        first,
+        "PostToolUse",
+        {"exit_code": 1, "output": "Permission denied"},
+        env=worker,
+    )
+    assert run(tmp_path, first, env=worker)
+    assert not run(tmp_path, second, env=worker)
+
+
+def test_worker_result_records_always_allowed(tmp_path: Path) -> None:
+    for name in ("STATUS", "WORKLOG.md", "REPORT.md", "FAILED", "DONE"):
+        command = f"echo reason > /tmp/task/{name}"
+        run(
+            tmp_path,
+            command,
+            "PostToolUse",
+            {"exit_code": 1, "output": "Permission denied"},
+            env={"TH_ROLE": "worker"},
+        )
+        assert not run(tmp_path, command, env={"TH_ROLE": "worker"})
+        assert run(tmp_path, command)
+
+
+def test_unknown_status_fails_open_except_approval_denial(tmp_path: Path) -> None:
+    run(tmp_path, "ls /private", "PostToolUse", "Permission denied")
+    assert not run(tmp_path, "ls /private")
+    run(tmp_path, "ls /private", "PostToolUse", "approval denied")
+    assert run(tmp_path, "ls /private")
 
 
 def test_worker_role(tmp_path: Path) -> None:

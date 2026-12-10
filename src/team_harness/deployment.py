@@ -200,6 +200,7 @@ INSTALLER_ASSETS = (
     ".codex/hooks.json",
     ".codex/config.toml",
     ".codex/hooks/th-exec-pipeline.py",
+    ".codex/hooks/th-codex-guard.py",
     ".codex/hooks/th-answer-check.py",
     ".gemini/config/hooks.json",
     ".gemini/hooks/th-exec-pipeline.py",
@@ -368,6 +369,12 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
         command = f"TH_HARNESS_SRC={shlex.quote(str(root / 'src'))} python3 {shlex.quote(str(hook_path))} --codex"
         hooks = data.setdefault("hooks", {})
         trust_records = {}
+        guard_path = home / ".codex/hooks/th-codex-guard.py"
+        shutil.copy2(
+            root / "scripts/hooks/th-codex-guard.py",
+            stage / ".codex/hooks/th-codex-guard.py",
+        )
+        guard_command = f"python3 {shlex.quote(str(guard_path))}"
         for event in ("PreToolUse", "PostToolUse"):
             entries = hooks.setdefault(event, [])
             for entry in entries:
@@ -380,6 +387,7 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
                         allowed_args=[("--codex",)],
                         allowed_env={"TH_HARNESS_SRC": str(root / "src")},
                     )
+                    and not managed_hook(item, [guard_path])
                 ]
             entries[:] = [entry for entry in entries if entry.get("hooks")]
             target = next(
@@ -388,10 +396,22 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
             if target is None:
                 target = {"matcher": "^Bash$", "hooks": []}
                 entries.append(target)
-            target["hooks"].append({"type": "command", "command": command})
             label = "pre_tool_use" if event == "PreToolUse" else "post_tool_use"
-            key = f"{home / '.codex/hooks.json'}:{label}:{entries.index(target)}:{len(target['hooks']) - 1}"
-            trust_records[key] = _codex_trust_hash(label, "^Bash$", command)
+            for hook_command in (guard_command, command):
+                target["hooks"].append({"type": "command", "command": hook_command})
+                key = f"{home / '.codex/hooks.json'}:{label}:{entries.index(target)}:{len(target['hooks']) - 1}"
+                trust_records[key] = _codex_trust_hash(label, "^Bash$", hook_command)
+        entries = hooks.setdefault("UserPromptSubmit", [])
+        for entry in entries:
+            entry["hooks"] = [
+                item
+                for item in entry.get("hooks", [])
+                if not managed_hook(item, [guard_path])
+            ]
+        entries[:] = [entry for entry in entries if entry.get("hooks")]
+        entries.append({"hooks": [{"type": "command", "command": guard_command}]})
+        key = f"{home / '.codex/hooks.json'}:user_prompt_submit:{len(entries) - 1}:0"
+        trust_records[key] = _codex_trust_hash("user_prompt_submit", "", guard_command)
         answer_path = home / ".codex/hooks/th-answer-check.py"
         shutil.copy2(
             root / "scripts/hooks/th-answer-check.py",

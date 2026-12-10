@@ -117,6 +117,7 @@ def deployable_repository(repository: Path) -> Path:
         "scripts/hooks/image_guard.py",
         "scripts/hooks/coordinator_zone_guard.py",
         "scripts/hooks/th-exec-pipeline.py",
+        "scripts/hooks/th-codex-guard.py",
         "scripts/hooks/th-answer-check.py",
         "scripts/th-sync.sh",
         "scripts/th-status.sh",
@@ -562,7 +563,7 @@ def test_codex_exec_hook_preserves_existing_and_is_idempotent(tmp_path: Path):
     assert first_config.startswith(original)
     state = tomllib.loads(first_config)["hooks"]["state"]
     assert state["other"] == {"enabled": False}
-    assert len(state) == 4
+    assert len(state) == 7
     stop = second["hooks"]["Stop"]
     assert existing in stop[0]["hooks"]
     stop_key = f"{settings}:stop:{len(stop) - 1}:0"
@@ -578,6 +579,7 @@ def test_codex_exec_hook_preserves_existing_and_is_idempotent(tmp_path: Path):
             h["command"] for entry in second["hooks"][event] for h in entry["hooks"]
         ]
         assert sum("--codex" in command for command in commands) == 1
+        assert sum("th-codex-guard.py" in command for command in commands) == 1
         groups = second["hooks"][event]
         i = next(
             i for i, group in enumerate(groups) if group.get("matcher") == "^Bash$"
@@ -591,6 +593,11 @@ def test_codex_exec_hook_preserves_existing_and_is_idempotent(tmp_path: Path):
                 label, "^Bash$", groups[i]["hooks"][j]["command"]
             ),
         }
+    assert any(
+        "th-codex-guard.py" in h["command"]
+        for e in second["hooks"]["UserPromptSubmit"]
+        for h in e["hooks"]
+    )
 
     second["hooks"]["PreToolUse"].insert(
         0, {"hooks": [{"type": "command", "command": "echo new"}]}

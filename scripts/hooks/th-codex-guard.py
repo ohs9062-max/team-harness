@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fail-open Codex shell polling and denied-command retry guard."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -44,20 +45,37 @@ def sleep_block(command, limit):
 
 def targets(command):
     checks = []
-    retry = []
     for args in segments(command):
         while args and ('=' in args[0] and re.match(r'^[A-Za-z_][A-Za-z_0-9]*=', args[0])):
             args = args[1:]
         if not args:
             continue
         name = os.path.basename(args[0])
-        paths = [x for x in args[1:] if '/' in x and not x.startswith('-')]
-        retry.append([name, *paths])
         if name in ('ths', 'th-status', 'th-status.sh', 'th-inbox-peek', 'th-inbox-peek.sh', 'pgrep', 'ps'):
             checks.append([name, *[x for x in args[1:] if not x.startswith('-')]])
         if name in ('cat', 'tail'):
             checks.extend([['file', x] for x in args[1:] if os.path.basename(x) in ('STATUS', 'WORKLOG.md', 'job.pid')])
-    return checks, retry
+    return checks
+
+
+def denied_response(response):
+    text = json.dumps(response, ensure_ascii=False)
+    if not re.search(r'permission denied|rejected|not permitted|approval.{0,40}(?:denied|reject|거부)|승인.{0,20}거부', text, re.I):
+        return False
+    if isinstance(response, dict):
+        for key in ('exit_code', 'exitCode', 'returncode'):
+            if key in response:
+                return str(response[key]) != '0'
+    match = re.search(r'(?:exit(?:ed with)? (?:code|status))\s*[:=]?\s*(-?\d+)', text, re.I)
+    if match:
+        return int(match.group(1)) != 0
+    # Explicit approval rejections may not carry a process exit code.
+    return bool(re.search(r'approval.{0,40}(?:denied|reject|거부)|승인.{0,20}거부', text, re.I))
+
+
+def result_record(command):
+    # Preserve worker reporting even if the same write previously failed.
+    return bool(re.search(r'(?<![\w.])(?:STATUS|WORKLOG\.md|REPORT\.md|FAILED|DONE)(?![\w.])', command))
 
 
 def main():
@@ -76,7 +94,8 @@ def main():
         return
     command = command if isinstance(command, str) else ''
     worker = os.environ.get('TH_ROLE') == 'worker' or 'TH_JOB_TASK' in os.environ
-    checks, retry = targets(command)
+    checks = targets(command)
+    retry = hashlib.sha256(command.encode()).hexdigest()
     watch = Path(os.environ.get('TH_WATCH_DIR', str(Path.home() / '.team-harness' / 'watch')))
     folder = watch / 'codex_guard'
     folder.mkdir(parents=True, exist_ok=True)
@@ -96,13 +115,12 @@ def main():
                 state['checks'] = [x for x in state['checks'] if x[2] != session]
                 state['denied'] = [x for x in state['denied'] if len(x) < 3 or x[2] != session]
         elif event == 'PostToolUse':
-            output = json.dumps(payload.get('tool_response', ''), ensure_ascii=False)
-            if re.search(r'permission denied|rejected|not permitted|approval.{0,40}(?:denied|reject|거부)|승인.{0,20}거부', output, re.I):
-                state['denied'].extend([[now, x, session] for x in retry])
+            if denied_response(payload.get('tool_response', '')):
+                state['denied'].append([now, retry, session])
         else:
             if sleep_block(command, 60 if worker else 10):
                 rule = 'sleep'
-            elif any(item == x[1] and (len(x) < 3 or x[2] == session) for item in retry for x in state['denied']):
+            elif not (worker and result_record(command)) and any(retry == x[1] and (len(x) < 3 or x[2] == session) for x in state['denied']):
                 rule = '권한 거부 재시도'
             elif not worker and session:
                 for item in checks:

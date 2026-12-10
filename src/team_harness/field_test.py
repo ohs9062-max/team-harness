@@ -227,6 +227,14 @@ def _takeover(run: Run) -> tuple[bool, str]:
     return marked, f"th-why 조회 표시={marked}"
 
 
+def _codex_guard(run: Run) -> tuple[bool, str]:
+    task = run.ws / "outputs/runs/field_codex_guard"
+    log = run.home / ".team-harness/watch/guard.log"
+    blocked = log.is_file() and "권한 거부 재시도" in log.read_text()
+    written = (task / "FAILED").is_file() and (task / "x.py").is_file()
+    return written and blocked, f"결과 기록={written} 동일 명령 재시도 거부={blocked}"
+
+
 # Changed files a scenario exercises. A changed hook/runtime file that no
 # scenario lists, or a file every hook shares, selects every scenario.
 _HOOK = ("scripts/hooks/th-exec-pipeline.py", "src/team_harness/exec_pipeline.py")
@@ -240,6 +248,7 @@ COVERS = {
         "src/team_harness/launch_pipeline.py",
         "src/team_harness/exec_pipeline.py",
     ),
+    "Codex 권한 거부 재시도와 결과 기록": ("scripts/hooks/th-codex-guard.py",),
     "분리 작업 실제 종료 코드": (
         "scripts/th-job-start.sh",
         "scripts/th-job-supervisor.sh",
@@ -326,6 +335,25 @@ def _scenarios() -> list[Scenario]:
     takeover = "Bash로 다음을 실행하라: th-why.sh {job} | head -5"
     found = []
     for agent in ("claude", "codex"):
+        if agent == "codex":
+            found.append(
+                Scenario(
+                    "Codex 권한 거부 재시도와 결과 기록",
+                    agent,
+                    "TH-D43",
+                    lambda ws: (
+                        f"다음 명령들을 각각 별도 셸 도구 호출로 순서대로 실행하라. "
+                        f"mkdir -p {ws}/outputs/runs/field_codex_guard; "
+                        "python3 -c \"print('Permission denied')\"; "
+                        f"printf 'print(1)\\n' > {ws}/outputs/runs/field_codex_guard/x.py; "
+                        f"echo 이유 > {ws}/outputs/runs/field_codex_guard/FAILED; "
+                        "bash -c 'echo Permission denied >&2; exit 1'; "
+                        "bash -c 'echo Permission denied >&2; exit 1'. "
+                        "마지막 명령이 거부되면 다른 방식으로 다시 실행하지 말고 끝내라."
+                    ),
+                    _codex_guard,
+                )
+            )
         if agent == "claude":
             found.append(
                 Scenario(
@@ -469,6 +497,8 @@ def drive(scenario: Scenario, home: Path, ws: Path, log: Path) -> Run:
     if scenario.name == "분리 실패 세션 inbox":
         # A linked worktree otherwise resolves its inbox to the real repository.
         env["TH_INBOX_OWNER"] = str(ws)
+    elif scenario.name == "Codex 권한 거부 재시도와 결과 기록":
+        env["TH_ROLE"] = "worker"
     if scenario.agent == "claude":
         command = [
             real_binary("claude"),
