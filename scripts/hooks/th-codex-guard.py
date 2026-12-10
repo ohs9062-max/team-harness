@@ -58,10 +58,36 @@ def targets(command):
     return checks
 
 
-def denied_response(response):
+def rollout_exit_code(payload):
+    """Codex PostToolUse gives only the output text; its rollout has the code."""
+    path, call = payload.get('transcript_path'), payload.get('tool_use_id')
+    if not isinstance(path, str) or not isinstance(call, str) or not call:
+        return None
+    try:
+        with open(path, 'rb') as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - 262144))
+            lines = stream.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if call not in line:
+            continue
+        try:
+            item = json.loads(line).get('payload', {}).get('item', {})
+        except ValueError:
+            continue
+        if isinstance(item, dict) and item.get('id') == call and 'exit_code' in item:
+            return item['exit_code']
+    return None
+
+
+def denied_response(response, exit_code=None):
     text = json.dumps(response, ensure_ascii=False)
     if not re.search(r'permission denied|rejected|not permitted|approval.{0,40}(?:denied|reject|거부)|승인.{0,20}거부', text, re.I):
         return False
+    if exit_code is not None:
+        return str(exit_code) != '0'
     if isinstance(response, dict):
         for key in ('exit_code', 'exitCode', 'returncode'):
             if key in response:
@@ -121,7 +147,7 @@ def main():
                 state['checks'] = [x for x in state['checks'] if x[2] != session]
                 state['denied'] = [x for x in state['denied'] if len(x) < 3 or x[2] != session]
         elif event == 'PostToolUse':
-            if denied_response(payload.get('tool_response', '')):
+            if denied_response(payload.get('tool_response', ''), rollout_exit_code(payload)):
                 state['denied'].append([now, retry, session])
         else:
             if sleep_block(command, 60 if worker else 10):

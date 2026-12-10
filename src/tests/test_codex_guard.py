@@ -275,3 +275,31 @@ def test_codex_code_mode_nested_exit_code(tmp_path: Path) -> None:
     other = "python3 -c \"print('Permission denied')\""
     run(tmp_path, other, "PostToolUse", ok, env=worker)
     assert not run(tmp_path, other, env=worker)
+
+
+def test_codex_exit_code_from_rollout(tmp_path: Path) -> None:
+    # Real Codex PostToolUse (2026-12-10): tool_response is only the output
+    # text; the rollout item with the same id carries exit_code.
+    rollout = tmp_path / "rollout.jsonl"
+    command = "bash -c 'echo Permission denied >&2; exit 1'"
+    worker = {"TH_ROLE": "worker"}
+
+    def post(call: str, code: int, cmd: str) -> None:
+        item = {"type": "CommandExecution", "id": call, "exit_code": code}
+        with rollout.open("a") as out:
+            out.write(json.dumps({"payload": {"item": item}}) + "\n")
+        payload = {
+            "hook_event_name": "PostToolUse",
+            "session_id": "s",
+            "tool_input": {"command": cmd},
+            "tool_response": "Permission denied\n",
+            "transcript_path": str(rollout),
+            "tool_use_id": call,
+        }
+        run(tmp_path, cmd, raw=json.dumps(payload), env=worker)
+
+    post("exec-a", 1, command)
+    assert run(tmp_path, command, env=worker, session="s")
+    other = "python3 -c \"print('Permission denied')\""
+    post("exec-b", 0, other)
+    assert not run(tmp_path, other, env=worker, session="s")
