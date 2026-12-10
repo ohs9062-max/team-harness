@@ -179,6 +179,36 @@ def test_worker_result_records_always_allowed(tmp_path: Path) -> None:
         assert run(tmp_path, command)
 
 
+def test_mentioning_a_result_file_is_not_a_result_write(tmp_path: Path) -> None:
+    # Verifier counterexample (2026-12-10): a word is not a write target.
+    worker = {"TH_ROLE": "worker"}
+    for command in (
+        "cat /root/forbidden # FAILED",
+        "cat /root/x > /tmp/out; echo DONE",
+    ):
+        run(
+            tmp_path,
+            command,
+            "PostToolUse",
+            {"exit_code": 1, "output": "Permission denied"},
+            env=worker,
+        )
+        assert run(tmp_path, command, env=worker)
+    for command in (
+        "date >> /t/STATUS",
+        "printf x | tee -a /t/WORKLOG.md",
+        "touch /t/DONE",
+    ):
+        run(
+            tmp_path,
+            command,
+            "PostToolUse",
+            {"exit_code": 1, "output": "Permission denied"},
+            env=worker,
+        )
+        assert not run(tmp_path, command, env=worker)
+
+
 def test_unknown_status_fails_open_except_approval_denial(tmp_path: Path) -> None:
     run(tmp_path, "ls /private", "PostToolUse", "Permission denied")
     assert not run(tmp_path, "ls /private")

@@ -73,9 +73,14 @@ def denied_response(response):
     return bool(re.search(r'approval.{0,40}(?:denied|reject|거부)|승인.{0,20}거부', text, re.I))
 
 
+RESULT_FILES = ('STATUS', 'WORKLOG.md', 'REPORT.md', 'FAILED', 'DONE')
+
+
 def result_record(command):
-    # Preserve worker reporting even if the same write previously failed.
-    return bool(re.search(r'(?<![\w.])(?:STATUS|WORKLOG\.md|REPORT\.md|FAILED|DONE)(?![\w.])', command))
+    # Preserve worker reporting even if the same write previously failed:
+    # only a command whose every write target is a result file qualifies.
+    writes = re.findall(r'(?:>>?|\btee(?:\s+-a)?|\btouch)\s*([^\s;&|<>]+)', command)
+    return bool(writes) and all(os.path.basename(x.strip('"\'')) in RESULT_FILES for x in writes)
 
 
 def main():
