@@ -11,6 +11,7 @@ import sys
 import pytest
 
 from team_harness.failure_gate import gate
+from team_harness.failure_gate import note_lookup_output
 from team_harness.failure_gate import note_lookups
 
 HOOK = Path(__file__).resolve().parents[2] / "scripts/hooks/th-exec-pipeline.py"
@@ -143,6 +144,36 @@ def test_hook_refuses_for_every_agent(project: Path, agent: str) -> None:
     assert call(RERUN)
     assert not call(f"th-why.sh '{task}'")
     assert not call(RERUN)
+
+
+def test_echo_th_why_does_not_record_output(project: Path) -> None:
+    task = fail(project)
+    note_lookup_output(f"cat notes.txt; echo th-why {task}", f"작업: {task}", "s")
+    assert gate(project, RERUN, "s")
+
+
+def test_mixed_output_does_not_record_other_task(project: Path) -> None:
+    task = fail(project)
+    note_lookup_output("cat x; th-why.sh other", f"작업: {task}", "s")
+    assert gate(project, RERUN, "s")
+
+
+@pytest.mark.parametrize(
+    ("command", "recorded"),
+    [
+        ("echo 'th-why job'", False),
+        ("echo job # th-why job", False),
+        ("echo job\n/path/th-why.sh job", True),
+        ("echo job # comment\nth-why job", True),
+        ("echo job && th-why.sh job", True),
+    ],
+)
+def test_lookup_output_command_boundaries(
+    project: Path, command: str, recorded: bool
+) -> None:
+    task = fail(project)
+    note_lookup_output(command, f"작업: {task}", "s")
+    assert (gate(project, RERUN, "s") is None) is recorded
 
 
 def test_grouped_actual_lookups_release_only_read_failures(project: Path) -> None:
