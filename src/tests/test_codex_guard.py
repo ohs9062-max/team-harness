@@ -185,6 +185,9 @@ def test_mentioning_a_result_file_is_not_a_result_write(tmp_path: Path) -> None:
     for command in (
         "cat /root/forbidden # FAILED",
         "cat /root/x > /tmp/out; echo DONE",
+        # Second verifier counterexample: a side effect beside a result write.
+        "rm /tmp/victim; echo failed > /tmp/FAILED",
+        "echo $(rm /tmp/victim) > /tmp/FAILED",
     ):
         run(
             tmp_path,
@@ -198,6 +201,8 @@ def test_mentioning_a_result_file_is_not_a_result_write(tmp_path: Path) -> None:
         "date >> /t/STATUS",
         "printf x | tee -a /t/WORKLOG.md",
         "touch /t/DONE",
+        "echo \"$(date '+%F %T') END\" >> /t/STATUS",
+        "cat > /t/FAILED <<'EOF'\nrm said: Permission denied\nEOF",
     ):
         run(
             tmp_path,

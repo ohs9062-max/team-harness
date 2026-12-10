@@ -103,11 +103,23 @@ def denied_response(response, exit_code=None):
 RESULT_FILES = ('STATUS', 'WORKLOG.md', 'REPORT.md', 'FAILED', 'DONE')
 
 
+WRITE_HEADS = {'echo', 'printf', 'cat', 'tee', 'touch', 'date', 'true', ':'}
+
+
 def result_record(command):
     # Preserve worker reporting even if the same write previously failed:
-    # only a command whose every write target is a result file qualifies.
-    writes = re.findall(r'(?:>>?|\btee(?:\s+-a)?|\btouch)\s*([^\s;&|<>]+)', command)
-    return bool(writes) and all(os.path.basename(x.strip('"\'')) in RESULT_FILES for x in writes)
+    # only a command made solely of plain writes to result files qualifies.
+    body = re.sub(r"<<-?\s*['\"]?(\w+)['\"]?\n.*?\n\1[ \t]*(?=\n|$)", '<<EOF', command, flags=re.S)
+    if re.search(r'\$\((?!date\b)|`', body):
+        return False
+    writes = re.findall(r'(?:>>?|\btee(?:\s+-a)?|\btouch)\s*([^\s;&|<>]+)', body)
+    if not writes or not all(os.path.basename(x.strip('"\'')) in RESULT_FILES for x in writes):
+        return False
+    for part in re.split(r'\n|;|&&|\|\||\|', body):
+        words = part.split()
+        if words and words[0] not in WRITE_HEADS:
+            return False
+    return True
 
 
 def main():
