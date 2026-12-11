@@ -161,3 +161,31 @@ def test_launch_failure_does_not_hide_other_verifier_fail(
     assert "agy: 검증 실패(판정 없음):" in output
     assert "검증 워커 시작 실패: invalid model" in output
     assert cc.verdict(folder)[0] == 1
+
+
+def test_exit_evidence_and_nested_harness_records_do_not_invalidate_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from team_harness import exec_pipeline
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TH_WATCH_DIR", str(tmp_path / "watch"))
+    monkeypatch.setenv("TH_AUTO_ADOPT", "0")
+    task = tmp_path / "task"
+    folder = fixture(task, "PASS")
+    exec_pipeline.run_post(
+        exec_pipeline.ExecEvent(
+            task=str(task),
+            route="th_launch",
+            exit_code=1,
+            ended_at="2026-12-11T00:00:00Z",
+        )
+    )
+    assert (task / "exec_failure_evidence.json").is_file()
+    nested = task / "trial_job"
+    nested.mkdir()
+    (nested / ".th_job_completed").write_text("completed")
+    (nested / ".th_daemon.handoff_wait.123").write_text("waiting")
+    assert cc.verdict(folder)[1]["terra"][0] == "PASS"
+    (nested / ".th_user_data").write_text("evidence")
+    assert cc.verdict(folder)[1]["terra"][0] == "UNAVAILABLE"

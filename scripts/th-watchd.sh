@@ -284,6 +284,11 @@ while true; do
       [[ -n $task && -d $task ]] || continue
       if [[ -f $task/../crosscheck.json && ${task%/*} == */.th_adopt ]]; then
         adopt_dir=${task%/*}
+        if [[ -f $adopt_dir/.admission_pending ]]; then
+          th_python -m team_harness.auto_adopt retry "$adopt_dir" >/dev/null 2>&1 &
+          continue
+        fi
+        [[ ! -f $adopt_dir/.admission_cancelled ]] || continue
         if [[ ! -f $adopt_dir/.notified ]]; then
           adopt_message=$(th_python "$script_dir/../src/team_harness/crosscheck.py" notify "$adopt_dir" 2>/dev/null) || adopt_message=""
           if [[ -n $adopt_message ]]; then

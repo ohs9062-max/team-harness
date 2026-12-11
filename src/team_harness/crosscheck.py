@@ -242,6 +242,73 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
                 dirs.remove(name)
         for name in sorted(names):
             p = base / name
+            # Only names actually written by the harness are bookkeeping. In
+            # particular, arbitrary .th_* names and logs remain evidence.
+            harness_record = name in {
+                "exec_failure_evidence.json",
+                ".th_job_completed",
+                ".th_daemon.done",
+                ".th_daemon.failed",
+                ".th_daemon.dead",
+                ".th_daemon.stall",
+                ".th_daemon.settled",
+                ".th_daemon.verify_notice",
+                ".th_daemon.user_stopped",
+                ".th_daemon.auto_continue",
+                ".th_daemon.done_wait",
+                ".th_daemon.kill_deferred",
+                ".th_daemon.long_wait",
+                ".th_daemon.quota",
+                ".th_daemon.worker_terminated",
+                ".th_auto_adopt",
+                ".th_auto_adopt_quota",
+                ".th_auto_adopt_decision.json",
+                ".th_context.json",
+                ".th_coordinator.json",
+                ".th_distinct_job_seen",
+                ".th_done_terminated",
+                ".th_done_terminate.lock",
+                ".th_exec_event",
+                ".th_exec_event.json",
+                ".th_job_detached",
+                ".th_job_exec_event",
+                ".th_job_only",
+                ".th_job_supervisor",
+                ".th_launch_env",
+                ".th_launch.lock",
+                ".th_long_wait_status",
+                ".th_owner",
+                ".th_rollover_failure",
+                ".th_session",
+                ".th_session_agent",
+                ".th_sig",
+                ".th_taken_over",
+                ".th_verify.lock",
+                ".th_verify_output.txt",
+                ".th_verify_script.json",
+                ".th_wait_tracker.json",
+                ".th_watch.stall",
+                ".th_workers_file",
+                ".th_worktree",
+                ".th_digest.done",
+                ".th_digest.failed",
+                ".th_notified.dead",
+                ".th_notified.done",
+                ".th_notified.failed",
+                "worker.pid",
+                "job.pid",
+            } or bool(
+                re.fullmatch(
+                    r"\.th_(?:daemon|notified)\.handoff_(?:wait|stall)\.(?:[0-9]+|unknown)",
+                    name,
+                )
+                or re.fullmatch(
+                    r"\.th_(?:job_exec_event|inbox_delivered)\.[a-f0-9-]{32,36}", name
+                )
+                or re.fullmatch(r"\.th_failure_[a-f0-9]{64}", name)
+            )
+            if harness_record and base.is_relative_to(task):
+                continue
             if name in volatile and any(base.is_relative_to(w) for w in worktrees):
                 continue
             if p.is_symlink():
@@ -607,10 +674,17 @@ def adopt(args: argparse.Namespace) -> int:
                 check=False,
             )
             if result.returncode:
-                (own / "LAUNCH_FAILED").write_text(
-                    f"rc={result.returncode}\n{result.stdout}{result.stderr}",
-                    encoding="utf-8",
-                )
+                output = f"rc={result.returncode}\n{result.stdout}{result.stderr}"
+                (own / "LAUNCH_FAILED").write_text(output, encoding="utf-8")
+                if (
+                    getattr(args, "automatic", False)
+                    and result.returncode == 4
+                    and "동시 실행" in output
+                    and "상한" in output
+                ):
+                    from team_harness.auto_adopt import mark_pending
+
+                    mark_pending(task, folder, name, args.attempt_identity)
         except OSError as exc:
             (own / "LAUNCH_FAILED").write_text(str(exc), encoding="utf-8")
 
@@ -872,6 +946,10 @@ def evaluate(folder: Path, data: dict) -> tuple[dict[str, tuple[str, str]], bool
     for name in data.get("names", NAMES):
         own = folder / name
         reasons = common.copy()
+        if adopted and (folder / ".admission_pending").exists():
+            results[name] = ("RUNNING", "동시 실행 상한 대기")
+            pending = True
+            continue
         for kind in ("evidence", "source"):
             for item in data[kind]:
                 copy_changed = False
@@ -978,7 +1056,12 @@ def _write_report(
 
 def notification(folder: Path) -> int:
     data = load(folder)
-    if data.get("mode") != "adopt" or data.get("launching"):
+    if (
+        data.get("mode") != "adopt"
+        or data.get("launching")
+        or (folder / ".admission_pending").exists()
+        or (folder / ".admission_cancelled").exists()
+    ):
         return 3
     elapsed = (now() - datetime.fromisoformat(data["started"])).total_seconds()
     if elapsed <= 900 and any(

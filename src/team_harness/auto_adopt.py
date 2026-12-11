@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
+from datetime import timezone
+import fcntl
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 from team_harness import observation_events
 from team_harness.agents.api_error_classifier import classify_agent_failure
@@ -266,6 +270,8 @@ def run(task: Path, owner: str, session: str) -> None:
                 source=sources,
                 allow_missing_task=bool(event),
                 two=False,
+                automatic=True,
+                attempt_identity=_attempt_identity(task),
             )
         )
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -277,9 +283,135 @@ def run(task: Path, owner: str, session: str) -> None:
         )
 
 
+MAX_ADMISSION_AGE = 24 * 60 * 60
+ADMISSION_INTERVAL = 10 * 60
+
+
+def _attempt_identity(task: Path) -> dict:
+    identity: dict = {}
+    for name in ("worker.pid", "task.md"):
+        try:
+            st = (task / name).stat()
+            identity[name] = [st.st_ino, st.st_mtime_ns, st.st_size]
+        except FileNotFoundError:
+            identity[name] = None
+    for name in (".th_exec_event", ".th_job_exec_event"):
+        try:
+            with (task / name).open() as stream:
+                fcntl.flock(stream, fcntl.LOCK_SH)
+                identity[name] = json.load(stream).get("event_id")
+        except (OSError, ValueError, AttributeError):
+            identity[name] = None
+    return identity
+
+
+def mark_pending(task: Path, folder: Path, name: str, identity: dict) -> None:
+    pending = {
+        "name": name,
+        "attempts": 1,
+        "created": time.time(),
+        "next": time.time() + ADMISSION_INTERVAL,
+        "identity": identity,
+    }
+    (folder / ".admission_pending").write_text(json.dumps(pending))
+
+
+def retry(folder: Path) -> None:
+    """Retry only a capacity rejection, under the original task's launch lock."""
+    from team_harness import crosscheck
+
+    pending_path = folder / ".admission_pending"
+    try:
+        with (folder / ".admission_retry.lock").open("a") as retry_lock:
+            try:
+                fcntl.flock(retry_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            if not pending_path.exists():
+                return
+            pending = json.loads(pending_path.read_text())
+            data = crosscheck.load(folder)
+            task = Path(data["task"])
+            if data.get("launching"):
+                return
+            with (task / ".th_launch.lock").open("a") as task_lock:
+                fcntl.flock(task_lock, fcntl.LOCK_EX)
+                if (
+                    (task / "STOPPED_BY_USER").exists()
+                    or _stopped_by_signal(task)
+                    or _running(task)
+                    or _attempt_identity(task) != pending["identity"]
+                ):
+                    (folder / ".admission_cancelled").write_text(
+                        "original attempt changed or stopped\n"
+                    )
+                    pending_path.unlink(missing_ok=True)
+                    return
+                now = time.time()
+                if now - pending["created"] >= MAX_ADMISSION_AGE:
+                    (folder / pending["name"] / "LAUNCH_FAILED").write_text(
+                        "admission retry limit exhausted\n"
+                    )
+                    pending_path.unlink(missing_ok=True)
+                    return
+                if active(watch_dir() / "quota_lock.codex"):
+                    return
+                if now < pending.get("next", pending["created"] + ADMISSION_INTERVAL):
+                    return
+                name = pending["name"]
+                own = folder / name
+                env = os.environ.copy()
+                env["TH_WORKSPACE"] = crosscheck.crosscheck_owner(task)
+                env.pop("TH_BRIEF_OK", None)
+                env.pop("TH_IGNORE_BUDGET", None)
+                env["TH_CODEX_REASON"] = env["TH_HIGH_REASON"] = (
+                    "independent claim crosscheck"
+                )
+                env["TH_ADOPT_TIMEOUT_SEC"] = "900"
+                result = subprocess.run(
+                    [
+                        str(crosscheck.ROOT / "scripts/th-launch.sh"),
+                        str(own),
+                        "codex",
+                        data["models"][name],
+                        "medium",
+                        str(own),
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                output = f"rc={result.returncode}\n{result.stdout}{result.stderr}"
+                if result.returncode == 0:
+                    (own / "LAUNCH_FAILED").unlink(missing_ok=True)
+                    data["started"] = datetime.now(timezone.utc).isoformat()
+                    tmp = folder / "crosscheck.json.tmp"
+                    tmp.write_text(
+                        json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+                    )
+                    tmp.replace(folder / "crosscheck.json")
+                    pending_path.unlink(missing_ok=True)
+                elif (
+                    result.returncode == 4
+                    and "동시 실행" in output
+                    and "상한" in output
+                ):
+                    pending["attempts"] += 1
+                    pending["next"] = now + ADMISSION_INTERVAL
+                    pending_path.write_text(json.dumps(pending))
+                else:
+                    (own / "LAUNCH_FAILED").write_text(output)
+                    pending_path.unlink(missing_ok=True)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return
+
+
 if __name__ == "__main__":
     action, folder, *rest = sys.argv[1:]
     if action == "run":
         run(Path(folder), *rest)
+    elif action == "retry":
+        retry(Path(folder))
     else:
         launch(Path(folder), *rest)

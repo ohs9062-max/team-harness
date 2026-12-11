@@ -59,6 +59,25 @@ def test_adopt_snapshot_records_fifo(tmp_path: Path) -> None:
     }
 
 
+def test_adopt_snapshot_task_logs_and_nested_evidence(tmp_path: Path) -> None:
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    for path in (
+        tmp_path / "verify_output.log",
+        tmp_path / "custom.pid",
+        tmp_path / ".th_custom",
+        tmp_path / "exec_failure_evidence.json",
+        nested / ".th_exec_event",
+    ):
+        path.write_text("bookkeeping")
+    (nested / "normal.log").write_text("evidence")
+    (tmp_path / "REPORT.md").write_text("evidence")
+    assert set(cc.adopt_snapshot(tmp_path, tmp_path)) == {
+        "REPORT.md",
+        "nested/normal.log",
+    }
+
+
 def test_adopt_snapshot_ignores_nested_worktree_bookkeeping(git_repo: Path) -> None:
     before = cc.adopt_snapshot(git_repo, git_repo)
     nested = git_repo / "nested"

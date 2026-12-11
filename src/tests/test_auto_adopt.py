@@ -757,3 +757,65 @@ def test_signal_only_blocks_failure_without_done(completed: Path, code: int) -> 
     assert _stopped_by_signal(completed)
     (completed / "DONE").touch()
     assert not _stopped_by_signal(completed)
+
+
+def test_capacity_rejection_waits_then_retries(
+    completed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from team_harness import auto_adopt
+    from team_harness import crosscheck
+
+    monkeypatch.setenv("TH_NO_DAEMON", "1")
+    real_run = subprocess.run
+    calls = []
+
+    def admission(args: Any, **kwargs: Any) -> Any:
+        if str(args[0]).endswith("/th-launch.sh"):
+            calls.append(args)
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(
+                    args, 4, "", "codex 동시 실행 2개 상한"
+                )
+            return subprocess.CompletedProcess(args, 0, "launched", "")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", admission)
+    post(completed)
+    folder = completed / ".th_adopt"
+    pending = folder / ".admission_pending"
+    assert pending.is_file()
+    assert crosscheck.adopt_history(completed) == []
+    assert crosscheck.verdict(folder)[1]["terra"][0] == "RUNNING"
+    data = json.loads(pending.read_text())
+    auto_adopt.retry(folder)
+    assert len(calls) == 1
+    data["next"] = 0
+    pending.write_text(json.dumps(data))
+    auto_adopt.retry(folder)
+    assert len(calls) == 2
+    assert not pending.exists()
+    assert not (folder / "terra/LAUNCH_FAILED").exists()
+
+
+def test_capacity_retry_cancels_if_task_restarted(
+    completed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from team_harness import auto_adopt
+
+    monkeypatch.setenv("TH_NO_DAEMON", "1")
+    real_run = subprocess.run
+    calls = []
+
+    def admission(args: Any, **kwargs: Any) -> Any:
+        if str(args[0]).endswith("/th-launch.sh"):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 4, "", "codex 동시 실행 2개 상한")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", admission)
+    post(completed)
+    folder = completed / ".th_adopt"
+    (completed / "worker.pid").write_text("99999999")
+    auto_adopt.retry(folder)
+    assert (folder / ".admission_cancelled").exists()
+    assert len(calls) == 1
