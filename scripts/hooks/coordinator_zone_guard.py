@@ -34,6 +34,7 @@ def _load_zone():
                     module.coordinator_path_pairs_in_command,
                     module.is_coordinator_zone,
                     module.parse_allowed_paths,
+                    module.payload_is_read_only,
                 )
     try:
         from team_harness.coordinator_zone import (  # pyright: ignore[reportMissingImports]
@@ -41,6 +42,7 @@ def _load_zone():
             coordinator_path_pairs_in_command,
             is_coordinator_zone,
             parse_allowed_paths,
+            payload_is_read_only,
         )
     except ImportError:
         # Installed hook fallback: a missing source tree must not accidentally
@@ -51,6 +53,7 @@ def _load_zone():
         coordinator_path_pairs_in_command,
         is_coordinator_zone,
         parse_allowed_paths,
+        payload_is_read_only,
     )
 
 
@@ -104,7 +107,7 @@ def main() -> None:
     loaded = _load_zone()
     if loaded is None:
         return
-    reason, command_paths, in_zone, parse_allowed = loaded
+    reason, command_paths, in_zone, parse_allowed, read_only = loaded
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, OSError):
@@ -126,6 +129,7 @@ def main() -> None:
         "output_dir": os.environ.get("TH_WORKER_OUTPUT_DIR"),
         "allowed_paths": allowed,
         "cwd": cwd,
+        "read_only": read_only(payload),
     }
     paths = _extract_paths(payload, command_paths, cwd=cwd)
     if any(in_zone(path, original=original, **kwargs) for path, original in paths):

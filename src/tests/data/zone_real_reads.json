@@ -1,0 +1,72 @@
+[
+ {
+  "session": "2026-12-09T16-30",
+  "task": "move3d_20261209",
+  "cwd": "/home/hs/rang/space3d",
+  "output_dir": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/move3d_20261209",
+  "command": "python3 - <<'PY'\nimport json,re\nfrom pathlib import Path\nr=Path('/home/hs/rang/robot_vision3_autolabel'); o=r/'outputs/runs/move3d_20261209'\nconfirmed='bfine_20261208 full3d_20261208 skel_20261208 meshB_20261207 mapall_20261207 mapall2_20261208 recon3d_20261207 dense_20261207 label3d_20261207 label3d_B_20261208 placelink_20261207 space1_20261207'.split()\npat=re.compile(r'colmap|gsplat|open3d|isaac[ _-]?sim|space3d',re.I)\nhits=[]\nfor section in ['experiments','tools','src']:\n for item in json.loads((o/(section+'_inventory.json')).read_text()):\n  p=r/item['path']\n  if p.suffix not in ['.py','.sh','.bash','.js','.ts','.toml','.yaml','.yml','.json','.ini','.cfg','.txt','.md']:continue\n  if p.name in ['AGENTS.md','CLAUDE.md','기준.md'] or item['size']>5000000:continue\n  t=p.read_text(errors='replace')\n  matches=[f'{n}:{line[:240]}' for n,line in enumerate(t.splitlines(),1) if pat.search(line)]\n  if matches:\n   hits.append({'path':item['path'],'matches':matches})\n   if section!='experiments' or item['path'].split('/')[1] not in confirmed:\n    print(item['path']);print('\\n'.join(matches[:8]))\n(o/'keyword_hits.json').write_text(json.dumps(hits,ensure_ascii=False,indent=2))\nprint('CONFIRMED INVENTORY')\nfor item in json.loads((o/'experiments_inventory.json').read_text()):\n if item['path'].split('/')[1] in confirmed:print(item['path'],item['size'])\nPY"
+ },
+ {
+  "session": "2026-12-09T16-30",
+  "task": "move3d_20261209",
+  "cwd": "/home/hs/rang/space3d",
+  "output_dir": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/move3d_20261209",
+  "command": "python3 - <<'PY'\nimport json,re,collections\nfrom pathlib import Path\nr=Path('/home/hs/rang/robot_vision3_autolabel'); o=r/'outputs/runs/move3d_20261209'\nconfirmed='bfine_20261208 full3d_20261208 skel_20261208 meshB_20261207 mapall_20261207 mapall2_20261208 recon3d_20261207 dense_20261207 label3d_20261207 label3d_B_20261208 placelink_20261207 space1_20261207'.split()\nhits=[]\nfor section in ['experiments','tools','src']:\n for item in json.loads((o/(section+'_inventory.json')).read_text()):\n  p=r/item['path']\n  if p.suffix not in ['.py','.sh','.bash','.js','.ts'] or item['size']>5000000:continue\n  matches=[f'{n}:{line[:220]}' for n,line in enumerate(p.read_text(errors='replace').splitlines(),1) if re.search(r'colmap|gsplat|open3d|isaac[ _-]?sim|space3d',line,re.I)]\n  if matches:\n   hits.append({'path':item['path'],'matches':matches})\n   if section!='experiments' or item['path'].split('/')[1] not in confirmed:\n    print(item['path']);print('\\n'.join(matches[:8]))\n(o/'keyword_hits.json').write_text(json.dumps(hits,ensure_ascii=False,indent=2))\nitems=[i for i in json.loads((o/'experiments_inventory.json').read_text()) if i['path'].split('/')[1] in confirmed]\nprint('extensions',dict(collections.Counter(Path(i['path']).suffix for i in items)))\nprint('non-code or large',[(i['path'],i['size']) for i in items if Path(i['path']).suffix not in ['.py','.sh'] or i['size']>5000000])\nPY"
+ },
+ {
+  "session": "2026-12-10T09-06",
+  "task": "detached_failure_inbox_20261209",
+  "cwd": "/home/hs/orca/workspaces/team-harness/ㅎㄴㅅㅋㄷㅅ/_outputs/detached_failure_inbox_20261209/wt",
+  "output_dir": "/home/hs/orca/workspaces/team-harness/ㅎㄴㅅㅋㄷㅅ/_outputs/detached_failure_inbox_20261209",
+  "command": "rg -n 'run_cont.sh' /home/hs/orca/workspaces/team-harness/ㅎㄴㅅㅋㄷㅅ/outputs/runs/full3d_20261208/cont/logs/job.log"
+ },
+ {
+  "session": "2026-12-10T11-55",
+  "task": "low_fine_20261210",
+  "cwd": "/home/hs/orca/workspaces/space3d/scylla",
+  "output_dir": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/low_fine_20261210",
+  "command": "cat experiments/bfine_20261208/k2.py; ls /home/hs/rang/robot_vision3_autolabel/outputs/runs/bfine_20261208; ls /home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/v5; rg -n 'MAXW|s7_blocks|mvs_f|mvs_all|mvs3|mvs2|mvs4' experiments/bfine_20261208/run*.sh"
+ },
+ {
+  "session": "2026-12-10T11-55",
+  "task": "low_fine_20261210",
+  "cwd": "/home/hs/orca/workspaces/space3d/scylla",
+  "output_dir": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/low_fine_20261210",
+  "command": "ls /home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/v5"
+ },
+ {
+  "session": "2026-12-11T09-50",
+  "task": "v8_low_20261211",
+  "cwd": "/home/hs/orca/workspaces/space3d/scylla",
+  "output_dir": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/v8_low_20261211",
+  "command": "ls -lah /home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/v7_splat_20261210/app3 /home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/link/ba"
+ },
+ {
+  "session": "2026-12-11T09-50",
+  "task": "v8_low_20261211",
+  "cwd": "/home/hs/orca/workspaces/space3d/scylla",
+  "output_dir": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/v8_low_20261211",
+  "command": "ls -lah /home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/link/ba"
+ },
+ {
+  "session": "2026-12-11T09-50",
+  "task": "v8_low_20261211",
+  "cwd": "/home/hs/orca/workspaces/space3d/scylla",
+  "output_dir": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/v8_low_20261211",
+  "command": "ls -lah /home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/v7_splat_20261210/app3"
+ },
+ {
+  "session": "2026-12-11T09-52",
+  "task": "v8_low_20261211",
+  "cwd": "/home/hs/orca/workspaces/space3d/scylla",
+  "output_dir": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/v8_low_20261211",
+  "command": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/meshB_20261207/venv/bin/python - <<'PY'\nimport pycolmap\nfrom pathlib import Path\ns=Path('/home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208')\nfor p in [s/'link/ba',s/'sharp_frames_20261210/registration_join/model',s/'mvs_f_plus/sparse',s/'mvs_f_sharp/sparse']:\n r=pycolmap.Reconstruction(str(p));print('\\n',p,'images',r.num_reg_images())\n for k,c in r.cameras.items():print(k,c.model_name,c.width,c.height,c.params)\nPY"
+ },
+ {
+  "session": "2026-12-11T09-52",
+  "task": "v8_low_20261211",
+  "cwd": "/home/hs/orca/workspaces/space3d/scylla",
+  "output_dir": "/home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208/v8_low_20261211",
+  "command": "./venv/bin/python -c 'import pycolmap; from pathlib import Path; s=Path(\"/home/hs/rang/robot_vision3_autolabel/outputs/runs/full3d_20261208\"); ps=[s/\"link/ba\",s/\"sharp_frames_20261210/registration_join/model\",s/\"mvs_f_plus/sparse\",s/\"mvs_f_sharp/sparse\"]; [(print(p),[(print(k,c.model_name,c.width,c.height,c.params)) for k,c in pycolmap.Reconstruction(str(p)).cameras.items()]) for p in ps]'"
+ }
+]

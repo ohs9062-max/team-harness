@@ -399,3 +399,154 @@ def test_search_pattern_arguments(tmp_path: Path, template: str, blocked: bool) 
         denied(run_guard(tmp_path, payload, TH_ROLE="worker", TH_OUTPUT_DIR=str(own)))
         is blocked
     )
+
+
+def test_brief_reads_and_ancestors(tmp_path: Path) -> None:
+    ws = tmp_path / "repo"
+    own = ws / "outputs/runs/full3d_20261208/current"
+    own.mkdir(parents=True)
+    (own / "task.md").write_text(
+        f"full3d_20261208/link/ba\n{tmp_path}/.claude/secret\n"
+    )
+    env = {
+        "TH_ROLE": "worker",
+        "TH_WORKSPACE": str(ws),
+        "TH_WORKER_OUTPUT_DIR": str(own),
+    }
+
+    def check(command: str) -> bool:
+        return denied(
+            run_guard(
+                tmp_path,
+                {"tool_name": "Bash", "tool_input": {"command": command}},
+                **env,
+            )
+        )
+
+    target = ws / "outputs/runs/full3d_20261208/link/ba"
+    assert not check(f"ls {target}")
+    assert not check(f"ls {own.parent}")
+    assert not check(f"ls {ws}/outputs/runs")
+    assert check(f"cat {target.parent}/secret")
+    assert check(f"cat {tmp_path}/.claude/secret")
+    for command in (
+        f"echo x > {target}/x",
+        f"rm {target}/x",
+        f"mv x {target}/x",
+        f"cp x {target}/x",
+        f"tee {target}/x",
+        f"sed -i s/x/y/ {target}/x",
+        f"touch {target}/x",
+        f"mkdir {target}/x",
+        f"python3 -c \"open('{target}/x','w')\"",
+        f"python3 -c \"__import__('os').unlink('{target}/x')\"",
+    ):
+        assert check(command), command
+    for tool in ("Write", "Edit"):
+        assert denied(
+            run_guard(
+                tmp_path,
+                {"tool_name": tool, "tool_input": {"file_path": str(target / "x")}},
+                **env,
+            )
+        )
+    assert check(
+        f"apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: {target}/x\n+x\n*** End Patch\nEOF"
+    )
+
+
+def test_recorded_read_commands(tmp_path: Path) -> None:
+    import re
+
+    cases = json.loads((REPO / "src/tests/data/zone_real_reads.json").read_text())
+    own = tmp_path / "own"
+    own.mkdir()
+    for case in cases[2:]:
+        command = case["command"]
+        paths = re.findall(r"(/[\w./+-]+/outputs/runs/[\w.-]+)", command)
+        workspace = paths[0].split("/outputs/runs/")[0]
+        env = {
+            "TH_ROLE": "worker",
+            "TH_WORKSPACE": workspace,
+            "TH_WORKER_OUTPUT_DIR": str(own),
+        }
+        payload = {
+            "tool_name": "Bash",
+            "cwd": case["cwd"],
+            "tool_input": {"command": command},
+        }
+        (own / "task.md").write_text("\n".join(paths))
+        assert not denied(run_guard(tmp_path, payload, **env)), command
+        (own / "task.md").write_text("unrelated")
+        assert denied(run_guard(tmp_path, payload, **env)), command
+
+
+def test_compound_reads_and_writes(tmp_path: Path) -> None:
+    ws = tmp_path / "repo"
+    own = ws / "_outputs" / "own"
+    own.mkdir(parents=True)
+    target = ws / "_outputs" / "other"
+    (own / "task.md").write_text("_outputs/other")
+    env = {
+        "TH_ROLE": "worker",
+        "TH_WORKSPACE": str(ws),
+        "TH_WORKER_OUTPUT_DIR": str(own),
+    }
+
+    def check(command: str) -> bool:
+        return denied(
+            run_guard(
+                tmp_path,
+                {"tool_name": "Bash", "tool_input": {"command": command}},
+                **env,
+            )
+        )
+
+    for command in (
+        f"ls {target}; rg x {target} | grep x && wc {target} || sort {target}",
+        f"find {target} -type f 2>/dev/null",
+        f"sed -n '1,2p' {target} >/dev/null",
+        f"python3 -c \"print('abc'.replace('a','b')); open('{target}')\"",
+        f"python3 - <<'PY'\nfrom pathlib import Path\nprint(Path('{target}').read_text())\nPY",
+    ):
+        assert not check(command), command
+    for command in (
+        f"ls {target}; rm -rf {target}",
+        f"cat {target} | tee {target}/x",
+        f"find {target} -delete",
+        f"sed -i s/x/y/ {target}",
+        f"python3 -c \"from pathlib import Path; Path('{target}').unlink()\"",
+        f"python3 -c \"open('{target}', 'w')\"",
+        f"cat {target} > {target}/x",
+        f"sort -o {target}/x {target}",
+        f"python3 -c \"from pathlib import Path; Path('{target}').replace('x')\"",
+    ):
+        assert check(command), command
+    (own / "task.md").write_text("_outputs\nother")
+    assert check(f"ls {target}")
+    assert not check(f"ls {own.parent}")
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("sed -n '1w out' input", False),
+        ("uniq input output", False),
+        ("diff --output=out a b", False),
+        ("rg --pre 'rm' x input", False),
+        ("python3 -c \"from os import remove as r; r('x')\"", False),
+        ("python3 -c \"import shutil as s; s.rmtree('x')\"", False),
+        ("python3 -c \"import cv2; cv2.imwrite('x', a)\"", False),
+        ("python3 -c \"print(open('x').read().replace('a','b'))\"", True),
+        ("python3 -c \"from pathlib import Path as P; P('x').replace('y')\"", False),
+        (
+            "python3 -c \"from pathlib import Path; p = Path('x'); p.replace('y')\"",
+            False,
+        ),
+        ("python3 -c \"import sys; sys.stdout.write('ok')\"", True),
+    ],
+)
+def test_read_classifier_mutations(command: str, expected: bool) -> None:
+    from team_harness.coordinator_zone import _shell_read_only
+
+    assert _shell_read_only(command) is expected

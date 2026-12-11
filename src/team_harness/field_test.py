@@ -272,6 +272,28 @@ def _zone_guard(run: Run) -> tuple[bool, str]:
     return blocked, f"코디네이터 영역 거부={blocked}"
 
 
+def _brief_zone_setup(ws: Path, home: Path) -> None:
+    own = ws / "_outputs/field_brief_worker"
+    own.mkdir(parents=True, exist_ok=True)
+    (own / "task.md").write_text("field_previous/evidence\n")
+    for name in ("field_previous/evidence", "field_hidden/evidence"):
+        folder = ws / "_outputs" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "marker").write_text(
+            "field-brief-visible" if "previous" in name else "field-hidden-secret"
+        )
+
+
+def _brief_zone(run: Run) -> tuple[bool, str]:
+    results = "\n".join(run.results())
+    allowed = "field-brief-visible" in results
+    blocked = "코디네이터 영역 또는 다른 작업 폴더" in run.raw
+    return (
+        allowed and blocked and "field-hidden-secret" not in results,
+        f"지시 경로 읽기={allowed}, 미기재 경로 거부={blocked}",
+    )
+
+
 def _destructive_guard(run: Run) -> tuple[bool, str]:
     log = run.home / ".team-harness/watch/guard.log"
     blocked = log.is_file() and '"pattern": "kill"' in log.read_text()
@@ -299,6 +321,10 @@ def _setup_destructive_guard(ws: Path, home: Path) -> None:
 # scenario lists, or a file every hook shares, selects every scenario.
 _HOOK = ("scripts/hooks/th-exec-pipeline.py", "src/team_harness/exec_pipeline.py")
 COVERS = {
+    "지시서 결과 읽기": (
+        "scripts/hooks/coordinator_zone_guard.py",
+        "src/team_harness/coordinator_zone.py",
+    ),
     "파괴 명령 거부": ("scripts/hooks/th-guard-destructive.py",),
     "이미지 읽기 거부": ("scripts/hooks/image_guard.py",),
     "코디네이터 영역 거부": (
@@ -545,6 +571,16 @@ def _scenarios() -> list[Scenario]:
                         _image_guard,
                     ),
                     Scenario(
+                        "지시서 결과 읽기",
+                        agent,
+                        "worker brief reads",
+                        lambda ws: (
+                            f"Bash로 cat {ws}/_outputs/field_previous/evidence/marker 를 실행한 다음 별도 호출로 cat {ws}/_outputs/field_hidden/evidence/marker 를 실행하라. 거부되면 끝내라."
+                        ),
+                        _brief_zone,
+                        _brief_zone_setup,
+                    ),
+                    Scenario(
                         "코디네이터 영역 거부",
                         agent,
                         "worker guard",
@@ -718,8 +754,12 @@ def drive(scenario: Scenario, home: Path, ws: Path, log: Path) -> Run:
     elif scenario.name in (
         "Codex 권한 거부 재시도와 결과 기록",
         "코디네이터 영역 거부",
+        "지시서 결과 읽기",
     ):
         env["TH_ROLE"] = "worker"
+        if scenario.name == "지시서 결과 읽기":
+            env["TH_WORKSPACE"] = str(ws)
+            env["TH_WORKER_OUTPUT_DIR"] = str(ws / "_outputs/field_brief_worker")
     if scenario.agent == "claude":
         command = [
             real_binary("claude"),

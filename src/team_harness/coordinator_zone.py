@@ -7,6 +7,7 @@ project environment has been activated.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -71,6 +72,7 @@ def is_coordinator_zone(
     allowed_paths: Iterable[str | Path] = (),
     cwd: str | Path | None = None,
     original: str | Path | None = None,
+    read_only: bool = False,
 ) -> bool:
     """Whether a worker must not read or write *path*.
 
@@ -107,8 +109,359 @@ def is_coordinator_zone(
         for output_root in (ws / "_outputs", ws / "outputs" / "runs"):
             if _within(target, output_root):
                 own = _resolved(output_dir, cwd) if output_dir else None
-                return own is None or not any(_within(value, own) for value in variants)
+                if own is not None and any(_within(value, own) for value in variants):
+                    return False
+                if read_only and own is not None:
+                    try:
+                        brief = (own / "task.md").read_text(encoding="utf-8")
+                    except (OSError, UnicodeError):
+                        pass
+                    else:
+                        if _within(own, output_root) and _within(own, target):
+                            return False
+                        if _brief_allows(target, output_root, brief):
+                            return False
+                return True
     return False
+
+
+def _brief_allows(target: Path, output_root: Path, brief: str) -> bool:
+    for token in re.findall(r"[\w./~+-]+", brief):
+        if "/" not in token:
+            continue
+        if token.startswith(("/", "~/")):
+            candidate = _resolved(token)
+        else:
+            relative = token.removeprefix("./")
+            for prefix in ("outputs/runs/", "_outputs/"):
+                if relative.startswith(prefix):
+                    relative = relative[len(prefix) :]
+                    break
+            candidate = _resolved(output_root / relative)
+        try:
+            parts = candidate.relative_to(output_root).parts
+        except ValueError:
+            continue
+        if parts and _within(target, candidate):
+            return True
+    return False
+
+
+def _python_read_only(source: str) -> bool:
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return False
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                aliases[alias.asname or alias.name.split(".")[0]] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+
+    def qualified(node: ast.expr) -> str:
+        if isinstance(node, ast.Name):
+            return aliases.get(node.id, node.id)
+        if isinstance(node, ast.Attribute):
+            return f"{qualified(node.value)}.{node.attr}"
+        return ""
+
+    def is_path_call(node: ast.expr) -> bool:
+        return isinstance(node, ast.Call) and qualified(node.func) in {
+            "Path",
+            "PurePath",
+            "pathlib.Path",
+            "pathlib.PurePath",
+        }
+
+    path_names = {
+        node.targets[0].id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and is_path_call(node.value)
+    }
+    mutation = {
+        "write_text",
+        "write_bytes",
+        "unlink",
+        "rename",
+        "mkdir",
+        "touch",
+        "rmdir",
+        "chmod",
+        "savefig",
+        "to_csv",
+        "to_excel",
+        "to_pickle",
+        "to_parquet",
+        "to_json",
+        "dump",
+        "dumps_to_file",
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            modules = (
+                [a.name for a in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module or ""]
+            )
+            if any(m == "subprocess" or m.startswith("subprocess.") for m in modules):
+                return False
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = (
+            func.id
+            if isinstance(func, ast.Name)
+            else func.attr
+            if isinstance(func, ast.Attribute)
+            else ""
+        )
+        resolved = qualified(func)
+        actual_name = resolved.rsplit(".", 1)[-1] if resolved else name
+        if (
+            name in {"exec", "eval", "__import__"}
+            or actual_name in mutation
+            or actual_name.startswith("save")
+            or (actual_name.startswith("write") or actual_name.endswith("write"))
+            and resolved != "sys.stdout.write"
+        ):
+            return False
+        if resolved.startswith(
+            ("os.", "shutil.", "subprocess.")
+        ) and actual_name not in {
+            "path",
+            "exists",
+            "isfile",
+            "isdir",
+            "listdir",
+            "scandir",
+            "stat",
+            "getcwd",
+            "walk",
+            "abspath",
+            "join",
+            "basename",
+            "dirname",
+            "realpath",
+            "normpath",
+            "getsize",
+        }:
+            return False
+        if name == "open":
+            mode = (
+                node.args[0 if isinstance(func, ast.Attribute) else 1]
+                if len(node.args) > (0 if isinstance(func, ast.Attribute) else 1)
+                else next((k.value for k in node.keywords if k.arg == "mode"), None)
+            )
+            if mode is not None and (
+                not isinstance(mode, ast.Constant)
+                or not isinstance(mode.value, str)
+                or any(c in mode.value for c in "wax+")
+            ):
+                return False
+        if isinstance(func, ast.Attribute):
+            root = func.value
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if (
+                isinstance(root, ast.Name)
+                and root.id in {"os", "shutil", "subprocess"}
+                and name
+                not in {
+                    "path",
+                    "exists",
+                    "isfile",
+                    "isdir",
+                    "listdir",
+                    "scandir",
+                    "stat",
+                    "getcwd",
+                    "walk",
+                    "abspath",
+                    "join",
+                    "basename",
+                    "dirname",
+                    "realpath",
+                    "normpath",
+                    "getsize",
+                }
+            ):
+                return False
+            if name == "replace" and (
+                is_path_call(func.value)
+                or isinstance(func.value, ast.Name)
+                and func.value.id in path_names
+            ):
+                return False
+    return True
+
+
+def _shell_read_only(command: str) -> bool:
+    # Extract a single quoted Python heredoc before shell tokenization.
+    heredoc = re.fullmatch(
+        r"([^\n]*?)<<[ \t]*(['\"])([\w.-]+)\2[ \t]*\n(.*)\n\3[ \t]*\n?",
+        command,
+        re.DOTALL,
+    )
+    if heredoc:
+        try:
+            words = shlex.split(heredoc.group(1))
+        except ValueError:
+            return False
+        return (
+            len(words) == 2
+            and re.fullmatch(r"python(?:[0-9.]*)?", os.path.basename(words[0]))
+            is not None
+            and words[1] == "-"
+            and _python_read_only(heredoc.group(4))
+        )
+    if "`" in command or "$" in command or "\r" in command:
+        return False
+    command = re.sub(r"(?<!\S)(?:2>/dev/null|2>&1|>/dev/null)(?=\s|$)", " ", command)
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";|&<>\n")
+        lexer.whitespace = " \t"
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if token in {";", "&&", "||", "|", "\n"}:
+            if not segments[-1]:
+                return False
+            segments.append([])
+        elif any(c in token for c in "<>\n") or token in {"&", ";;"}:
+            return False
+        else:
+            segments[-1].append(token)
+    if segments and not segments[-1]:
+        segments.pop()
+    return bool(segments) and all(_read_command(words) for words in segments)
+
+
+def _read_command(words: list[str]) -> bool:
+    if not words:
+        return False
+    name = os.path.basename(words[0])
+    args = words[1:]
+    if re.fullmatch(r"python(?:[0-9.]*)?", name):
+        return len(args) == 2 and args[0] == "-c" and _python_read_only(args[1])
+    if name not in {
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "stat",
+        "pwd",
+        "echo",
+        "printf",
+        "rg",
+        "grep",
+        "find",
+        "sed",
+        "wc",
+        "sort",
+        "uniq",
+        "cut",
+        "diff",
+        "du",
+        "df",
+        "file",
+        "jq",
+        "cd",
+        "test",
+    }:
+        return False
+    if name == "find" and any(
+        a
+        in {
+            "-delete",
+            "-exec",
+            "-execdir",
+            "-ok",
+            "-okdir",
+            "-fprint",
+            "-fprint0",
+            "-fprintf",
+            "-fls",
+        }
+        for a in args
+    ):
+        return False
+    if name == "sort" and any(
+        a == "-o" or a.startswith("--output") or a.startswith("-o") for a in args
+    ):
+        return False
+    if name == "diff" and any(
+        a == "--output" or a.startswith("--output=") for a in args
+    ):
+        return False
+    if name == "rg" and any(a == "--pre" or a.startswith("--pre=") for a in args):
+        return False
+    if name == "uniq":
+        operands = [a for a in args if not a.startswith("-")]
+        if len(operands) > 1:
+            return False
+    if name == "sed":
+        if not any(
+            a == "--quiet"
+            or a == "--silent"
+            or a.startswith("-")
+            and not a.startswith("--")
+            and "n" in a[1:]
+            for a in args
+        ):
+            return False
+        if any(
+            a in {"-f", "--file"}
+            or a.startswith("--file=")
+            or a.startswith("--in-place")
+            or a.startswith("-i")
+            or a.startswith("-")
+            and not a.startswith("--")
+            and "i" in a[1:]
+            for a in args
+        ):
+            return False
+        if any(
+            re.search(r"(?:^|[;{}])\s*(?:[0-9$.,+-]+)?\s*w(?:\s|$)", a)
+            or re.search(r"(?:^|[;{}])\s*s([^\w\s]).*?\1.*?\1[^;]*w", a)
+            for a in args
+        ):
+            return False
+    return True
+
+
+def payload_is_read_only(payload: dict[str, object]) -> bool:
+    """Grant brief access only to recognizable read operations."""
+    name = payload.get("tool_name") or payload.get("toolName")
+    if name in ("Read", "read_file", "view"):
+        return True
+    if name not in ("Bash", "shell", "exec_command", "terminal.exec"):
+        return False
+    data = (
+        payload.get("tool_input")
+        or payload.get("toolInput")
+        or payload.get("input")
+        or payload.get("arguments")
+        or {}
+    )
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except json.JSONDecodeError:
+            return False
+    if not isinstance(data, dict):
+        return False
+    command = data.get("command") or data.get("cmd")
+    return isinstance(command, str) and _shell_read_only(command)
 
 
 _PATH_TOKEN = re.compile(
