@@ -439,8 +439,14 @@ def _auto_adopt(event: ExecEvent) -> None:
     if event.route == "git_hook" or not event.task:
         return
     from team_harness.auto_adopt import launch
+    from team_harness.auto_adopt import worker_subjob
 
     task = Path(event.task).resolve()
+    if worker_subjob(event.role, event.route):
+        (task / ".th_auto_adopt_decision.json").write_text(
+            json.dumps({"event_id": event.event_id, "reason": "worker_subjob"})
+        )
+        return
     if any(part.startswith(".th_adopt") for part in task.parts) or task.name.startswith(
         "ship_"
     ):

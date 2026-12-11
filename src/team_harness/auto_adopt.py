@@ -23,8 +23,14 @@ from team_harness.result_guard import task_code
 from team_harness.result_guard import task_key
 from team_harness.session_route import valid_route_key
 from team_harness.step_records import parse_task
+from team_harness.stop_policy import taken_over
 from team_harness.worker_relaunch import persisted_worker_starttime
 from team_harness.workspace_archive import watch_dir
+
+
+def worker_subjob(role: str, route: str) -> bool:
+    """Worker launches and spawner events represent the worker's own task."""
+    return role == "worker" and route not in {"th_launch", "spawner"}
 
 
 def _append(owner: str, session: str, message: str) -> None:
@@ -130,6 +136,11 @@ def _eligible(task: Path) -> bool:
         or os.environ.get("TH_OBSERVED_VERIFY") == "0"
         or (task / "STOPPED_BY_USER").exists()
         or _stopped_by_signal(task)
+        or (
+            (task / "FAILED").exists()
+            and taken_over(task)
+            and not (task / "DONE").exists()
+        )
         or (task / ".th_adopt").exists()
         or any(part.startswith(".th_adopt") for part in task.parts)
         or task.name.startswith("ship_")
@@ -184,6 +195,17 @@ def launch(task: Path, owner: str = "", session: str = "") -> bool:
         except OSError:
             pass
 
+    if (task / ".th_job_only").exists() and not (task / "worker.pid").exists():
+        try:
+            job_event = json.loads((task / ".th_job_exec_event").read_text())
+            if worker_subjob(job_event.get("role", ""), job_event.get("route", "")):
+                decision("worker_subjob")
+                return False
+        except (OSError, ValueError, AttributeError):
+            pass
+    if (task / "FAILED").exists() and not (task / "DONE").exists() and taken_over(task):
+        decision("coordinator_took_over")
+        return False
     if (task / ".th_auto_adopt").exists() or (task / ".th_adopt").exists():
         decision("duplicate")
         return False

@@ -343,6 +343,7 @@ COVERS = {
     "Codex 권한 거부 재시도와 결과 기록": ("scripts/hooks/th-codex-guard.py",),
     "보고서 없는 실패 사건 자동 검증": (
         "src/team_harness/auto_adopt.py",
+        "src/team_harness/exec_pipeline.py",
         "src/team_harness/crosscheck.py",
         "src/team_harness/launch_pipeline.py",
         "scripts/th-job-start.sh",

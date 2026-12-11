@@ -819,3 +819,66 @@ def test_capacity_retry_cancels_if_task_restarted(
     auto_adopt.retry(folder)
     assert (folder / ".admission_cancelled").exists()
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "route", ["th_job_start", "path_shim", "claude_hook", "agy_hook", "", "session-id"]
+)
+def test_worker_subjob_excluded_before_evidence(completed: Path, route: str) -> None:
+    log = completed / "job.log"
+    log.write_text("failure")
+    exec_pipeline._auto_adopt(
+        exec_pipeline.ExecEvent(
+            task=str(completed),
+            role="worker",
+            route=route,
+            exit_code=1,
+            ended_at="now",
+            output_paths=[str(log)],
+        )
+    )
+    assert not (completed / "exec_failure_evidence.json").exists()
+    assert not (completed / ".th_auto_adopt").exists()
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "worker_subjob"
+    )
+
+
+def test_job_only_watcher_rechecks_worker_role(completed: Path) -> None:
+    from team_harness.auto_adopt import launch
+
+    (completed / ".th_job_only").touch()
+    (completed / ".th_job_exec_event").write_text(
+        json.dumps({"role": "worker", "route": "th_job_start"})
+    )
+    assert not launch(completed)
+    assert (
+        json.loads((completed / ".th_auto_adopt_decision.json").read_text())["reason"]
+        == "worker_subjob"
+    )
+
+
+@pytest.mark.parametrize("done", [False, True])
+def test_taken_over_failure_excluded_but_done_allowed(
+    completed: Path, monkeypatch: pytest.MonkeyPatch, done: bool
+) -> None:
+    from team_harness import auto_adopt
+
+    (completed / "FAILED").touch()
+    (completed / ".th_taken_over").touch()
+    if done:
+        (completed / "FAILED").unlink()
+        (completed / "DONE").touch()
+    calls: list[object] = []
+    monkeypatch.setattr(
+        auto_adopt.subprocess, "Popen", lambda *a, **kw: calls.append(a)
+    )
+    assert auto_adopt.launch(completed) == done
+    if not done:
+        assert (
+            json.loads((completed / ".th_auto_adopt_decision.json").read_text())[
+                "reason"
+            ]
+            == "coordinator_took_over"
+        )
