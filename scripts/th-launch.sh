@@ -217,6 +217,10 @@ trap cleanup_ctx_prep EXIT
 admission_slot=$(th_python -m team_harness.resource_slots reserve "$task_dir" "$worker_type" "$model" "$effort" "$$")
 if [[ ${TH_ROLLOVER:-0} != 1 && ${TH_AUTO_CONTINUE:-0} != 1 && ${TH_RELAUNCH:-0} != 1 ]]; then
   th_python -m team_harness.launch_env save "$task_dir"
+  # Existing tasks without a snapshot must remain fail-closed on relaunch.
+  if [[ ! -e $task_dir/.th_worktree && ! -e $task_dir/.th_initial_markdown.json ]]; then
+    th_python -c 'import sys; from pathlib import Path; from team_harness.worker_digest import record_initial_markdown; record_initial_markdown(Path(sys.argv[1]), Path(sys.argv[2]))' "$task_dir" "$worktree"
+  fi
 fi
 
 if ! "${context_python[@]}" -m team_harness.launch_prep prepare "$journal_workspace" "$task_dir" "$worker_type" "$model" "$worktree" "$ctx_prep_file"
@@ -278,7 +282,7 @@ fi
 # Attempt markers are reset, but policy overrides must survive every relaunch.
 for marker in "$task_dir"/.th_*; do
   [[ -d $marker ]] && continue
-  [[ $marker == "$task_dir/.th_launch_env" || $marker == "$task_dir/.th_launch.lock" ]] || rm -f "$marker"
+  [[ $marker == "$task_dir/.th_launch_env" || $marker == "$task_dir/.th_launch.lock" || $marker == "$task_dir/.th_initial_markdown.json" ]] || rm -f "$marker"
 done
 rm -f "$task_dir"/DONE "$task_dir"/FAILED "$task_dir"/FAILED.* \
   "$task_dir"/VERIFIED "$task_dir"/VERIFY_NONE "$task_dir"/VERIFY_FAILED "$task_dir"/verify_result.json \

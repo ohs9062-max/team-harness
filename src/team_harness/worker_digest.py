@@ -329,6 +329,57 @@ def run_bounded(
             pass
 
 
+def git_status(worktree: Path) -> bytes | None:
+    result = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+        cwd=worktree,
+        capture_output=True,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def status_entries(status: bytes) -> Iterator[tuple[str, str]]:
+    entries = iter(status.split(b"\0"))
+    for entry in entries:
+        if len(entry) < 4:
+            continue
+        flags, path = os.fsdecode(entry[:2]), os.fsdecode(entry[3:])
+        yield flags, path
+        if "R" in flags or "C" in flags:
+            next(entries, None)
+
+
+def record_initial_markdown(task: Path, worktree: Path) -> None:
+    marker = task / ".th_initial_markdown.json"
+    try:
+        with marker.open("x", encoding="utf-8") as out:
+            status = git_status(worktree)
+            if status is None:
+                return
+            names = [
+                path
+                for flags, path in status_entries(status)
+                if flags == "??" and "/" not in path and path.endswith(".md")
+            ]
+            json.dump(names, out, ensure_ascii=True)
+    except FileExistsError:
+        pass
+
+
+def initial_markdown(task: Path) -> set[str]:
+    try:
+        names = json.loads(
+            (task / ".th_initial_markdown.json").read_text(encoding="utf-8")
+        )
+        if isinstance(names, list) and all(
+            isinstance(n, str) and "/" not in n and n.endswith(".md") for n in names
+        ):
+            return set(names)
+    except (OSError, ValueError):
+        pass
+    return set()
+
+
 def verification_key(task: Path, worktree: Path, script: Path) -> str | None:
     """Cache only when the task declares every input to its check.
 
@@ -345,8 +396,17 @@ def verification_key(task: Path, worktree: Path, script: Path) -> str | None:
             or not all(isinstance(path, str) and path for path in paths)
         ):
             return None
-        digest = hashlib.sha256(b"verification-evidence-v6\0" + script.read_bytes())
+        digest = hashlib.sha256(b"verification-evidence-v7\0" + script.read_bytes())
         digest.update(str(worktree).encode())
+        status = git_status(worktree)
+        digest.update(
+            b"git-status\0" + (status if status is not None else b"not-a-repo")
+        )
+        baseline = task / ".th_initial_markdown.json"
+        digest.update(
+            b"baseline\0"
+            + (baseline.read_bytes() if baseline.is_file() else b"missing")
+        )
         digest.update(manifest.read_bytes())
         done = task / "DONE"
         digest.update(str(done.stat().st_mtime_ns if done.exists() else 0).encode())
@@ -398,13 +458,16 @@ def check_script(task: Path, *, force: bool = False) -> dict[str, str]:
     atomic_write(task / "verify_output.log", output)
     failures = [f"verify.sh 실패 (종료 코드 {code})"] if code else []
     warnings = []
-    git = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=worktree, capture_output=True, text=True
-    )
-    if git.returncode == 0:
-        for line in git.stdout.splitlines():
-            path = line[3:]
-            if line.startswith("?? ") and "/" not in path and path.endswith(".md"):
+    status = git_status(worktree)
+    if status is not None:
+        baseline = initial_markdown(task)
+        for flags, path in status_entries(status):
+            if (
+                flags == "??"
+                and "/" not in path
+                and path.endswith(".md")
+                and path not in baseline
+            ):
                 failures.append(f"저장소 루트 새 마크다운 파일 생성 금지 위반: {path}")
             if Path(path).name == "pyproject.toml":
                 failures.append("pyproject.toml 변경 감지 (검토 필요)")
