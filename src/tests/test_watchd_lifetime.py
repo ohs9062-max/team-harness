@@ -7,6 +7,33 @@ import time
 import pytest
 
 
+def is_sleep_process(pid: str) -> bool:
+    try:
+        return (
+            Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].endswith(b"sleep")
+        )
+    except FileNotFoundError:
+        return False
+
+
+def test_child_disappearing_during_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = Path.read_bytes
+    vanished = False
+
+    def read_bytes(path: Path) -> bytes:
+        nonlocal vanished
+        if path.name == "cmdline" and not vanished:
+            vanished = True
+            raise FileNotFoundError(path)
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    test_watchd_exits_when_watch_identity_changes(tmp_path, "remove")
+    assert vanished
+
+
 @pytest.mark.parametrize("change", ["remove", "replace", "lock", "unchanged"])
 def test_watchd_exits_when_watch_identity_changes(tmp_path: Path, change: str) -> None:
     watch = tmp_path / "watch"
@@ -28,9 +55,7 @@ def test_watchd_exits_when_watch_identity_changes(tmp_path: Path, change: str) -
                 children = [
                     int(pid)
                     for pid in children_file.read_text().split()
-                    if (
-                        Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0]
-                    ).endswith(b"sleep")
+                    if is_sleep_process(pid)
                 ]
                 if children:
                     break
