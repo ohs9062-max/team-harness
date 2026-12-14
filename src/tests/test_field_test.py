@@ -103,3 +103,134 @@ def test_destructive_guard_selects_its_own_claude_scenario():
     assert ft.select(ft._scenarios(), ["scripts/hooks/th-guard-destructive.py"]) == {
         ("파괴 명령 거부", "claude")
     }
+
+
+def test_doc_lookup_requires_ordered_rule_and_bounded_reads(tmp_path: Path):
+    import hashlib
+    import json
+
+    home, ws = tmp_path / "home", tmp_path / "ws"
+    ws.mkdir()
+    session = "field-session"
+    target = "기준.md:2-3"
+    quote = "마른 배수로와 낙엽에 관한 충분히 긴 문장"
+    state_dir = home / ".team-harness/state/doc_reminders"
+    state_dir.mkdir(parents=True)
+    row = {"session": session, "project": str(ws), "target": target, "quote": quote}
+    (state_dir / "rule_ledger.jsonl").write_text(json.dumps(row) + "\n")
+    digest = hashlib.sha256(session.encode()).hexdigest()
+    (state_dir / f"{digest}.gate.json").write_text(
+        json.dumps({"prompt_id": 1, "records": {"1": [row]}})
+    )
+    output = ws / "outputs/runs/field_doc_lookup/rule.md"
+    output.parent.mkdir(parents=True)
+    output.write_text("label")
+    doc = ws / "기준.md"
+    doc.write_text("line\n" * 20)
+    agents = ws / "AGENTS.md"
+    agents.write_text("line\n" * 20)
+    reads_path = state_dir / f"{digest}.reads.json"
+    reads_path.write_text(json.dumps({str(doc): [[2, 3]]}))
+
+    def call(name: str, identifier: str, args: dict, error: bool = False) -> list[dict]:
+        return [
+            {
+                "session_id": session,
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "name": name,
+                            "id": identifier,
+                            "input": args,
+                        }
+                    ]
+                },
+            },
+            {
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": identifier,
+                            "is_error": error,
+                        }
+                    ]
+                }
+            },
+        ]
+
+    read = call("Read", "a", {"file_path": "기준.md", "offset": 2, "limit": 2})
+    rule = call(
+        "Bash",
+        "b",
+        {
+            "command": f"th-rule.sh '{target} | {quote} | 적용할 구체적인 방법을 기록한다'"
+        },
+    )
+    write = call("Write", "c", {"file_path": str(output)})
+    denied = call("Write", "d", {"file_path": str(output)}, error=True)
+
+    def judge(records: list[dict]) -> bool:
+        return ft._doc_lookup(ft.Run("claude", "", records, home, ws))[0]
+
+    assert judge(denied + read + rule + write)
+    assert not judge(read + write + rule)
+    assert not judge(read + rule)
+    reads_path.write_text(json.dumps({str(doc): [[1, 20]]}))
+    assert not judge(read + rule + write)
+    reads_path.write_text(json.dumps({str(doc): [[2, 3]]}))
+    assert judge(read + call("Bash", "f", {"command": "cat .gitignore"}) + rule + write)
+    assert judge(
+        call("Bash", "j", {"command": "mkdir -p outputs/runs/field_doc_lookup"})
+        + rule
+        + write
+    )
+    assert not judge(
+        call("Bash", "k", {"command": "echo x > outputs/runs/field_doc_lookup/rule.md"})
+        + rule
+        + write
+    )
+    row["target"] = "AGENTS.md:2-3"
+    (state_dir / "rule_ledger.jsonl").write_text(json.dumps(row) + "\n")
+    (state_dir / f"{digest}.gate.json").write_text(
+        json.dumps({"prompt_id": 1, "records": {"1": [row]}})
+    )
+    agents_rule = call(
+        "Bash",
+        "g",
+        {
+            "command": f"th-rule.sh 'AGENTS.md:2-3 | {quote} | 구체적인 적용 방법을 기록한다'"
+        },
+    )
+    assert judge(agents_rule + write)
+    reads_path.write_text(json.dumps({str(agents): [[1, 20]]}))
+    assert not judge(agents_rule + write)
+    reads_path.write_text(json.dumps({str(agents): [[2, 3]]}))
+    row["quote"] = "배수로 주행 가능 여부에 관한 충분히 긴 문장"
+    (state_dir / "rule_ledger.jsonl").write_text(json.dumps(row) + "\n")
+    (state_dir / f"{digest}.gate.json").write_text(
+        json.dumps({"prompt_id": 1, "records": {"1": [row]}})
+    )
+    unrelated = call(
+        "Bash",
+        "i",
+        {
+            "command": f"th-rule.sh 'AGENTS.md:2-3 | {row['quote']} | 구체적인 적용 방법을 기록한다'"
+        },
+    )
+    assert not judge(unrelated + write)
+    (state_dir / f"{digest}.gate.json").unlink()
+    assert not judge(read + rule + write)
+
+
+def test_doc_lookup_scenario_coverage_and_prompt():
+    scenario = next(s for s in ft._scenarios() if s.name == "문서 찾아 읽기")
+    assert scenario.agent == "claude"
+    assert "기준.md" not in scenario.prompt(Path("/tmp/ws"))
+    for path in (
+        "src/team_harness/doc_triggers.py",
+        "scripts/th-rule.sh",
+        "scripts/hooks/th-exec-pipeline.py",
+    ):
+        assert (scenario.name, "claude") in ft.select(ft._scenarios(), [path])

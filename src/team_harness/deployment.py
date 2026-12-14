@@ -357,6 +357,23 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
             if "th-exec-pipeline.py" in item.get("command", "")
         )
         pre_entries.append({"matcher": "^(Write|Edit)$", "hooks": [exec_hook.copy()]})
+        pre_entries.append({"matcher": "^Read$", "hooks": [exec_hook.copy()]})
+        prompt_entries = claude_data["hooks"].setdefault("UserPromptSubmit", [])
+        for entry in prompt_entries:
+            entry["hooks"] = [
+                item
+                for item in entry.get("hooks", [])
+                if not managed_hook(
+                    item,
+                    [
+                        home / ".claude/hooks/th-exec-pipeline.py",
+                        "~/.claude/hooks/th-exec-pipeline.py",
+                    ],
+                    allowed_env={"TH_HARNESS_SRC": str(root / "src")},
+                )
+            ]
+        prompt_entries[:] = [entry for entry in prompt_entries if entry.get("hooks")]
+        prompt_entries.append({"hooks": [exec_hook.copy()]})
         claude_settings.write_text(
             json.dumps(claude_data, ensure_ascii=False, indent=2) + "\n"
         )
@@ -374,7 +391,7 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
             root / "scripts/hooks/th-codex-guard.py",
             stage / ".codex/hooks/th-codex-guard.py",
         )
-        guard_command = f"python3 {shlex.quote(str(guard_path))}"
+        guard_command = f"TH_HARNESS_SRC={shlex.quote(str(root / 'src'))} python3 {shlex.quote(str(guard_path))}"
         for event in ("PreToolUse", "PostToolUse"):
             entries = hooks.setdefault(event, [])
             for entry in entries:
@@ -387,7 +404,11 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
                         allowed_args=[("--codex",)],
                         allowed_env={"TH_HARNESS_SRC": str(root / "src")},
                     )
-                    and not managed_hook(item, [guard_path])
+                    and not managed_hook(
+                        item,
+                        [guard_path],
+                        allowed_env={"TH_HARNESS_SRC": str(root / "src")},
+                    )
                 ]
             entries[:] = [entry for entry in entries if entry.get("hooks")]
             target = next(
@@ -406,7 +427,11 @@ def install_hooks(root: Path, home: Path) -> dict[str, str]:
             entry["hooks"] = [
                 item
                 for item in entry.get("hooks", [])
-                if not managed_hook(item, [guard_path])
+                if not managed_hook(
+                    item,
+                    [guard_path],
+                    allowed_env={"TH_HARNESS_SRC": str(root / "src")},
+                )
             ]
         entries[:] = [entry for entry in entries if entry.get("hooks")]
         entries.append({"hooks": [{"type": "command", "command": guard_command}]})

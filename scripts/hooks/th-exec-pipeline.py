@@ -18,6 +18,8 @@ sys.path.insert(
 )
 from team_harness.doc_triggers import events
 from team_harness.doc_triggers import gate
+from team_harness.doc_triggers import note_prompt
+from team_harness.doc_triggers import note_read_tool
 from team_harness.doc_triggers import note_reads
 from team_harness.doc_triggers import reminders
 from team_harness.doc_triggers import untracked
@@ -154,24 +156,37 @@ def main(payload, codex=False, agy=False):
         ("th-launch.sh", "th-job-start.sh"), max_args=2
     ):
         return
+    session = str(payload.get("session_id") or "")
+    cwd = payload.get("cwd") or os.getcwd()
+    if event_name == "UserPromptSubmit":
+        note_prompt(session, payload.get("prompt", ""))
+        return
     tool = payload.get("tool_name")
+    if event_name == "PreToolUse" and tool == "Read":
+        note_read_tool(cwd, payload.get("tool_input", {}), session)
+        return
     notices = []
     loose = None
     if event_name == "PreToolUse" and tool in ("Bash", "Write", "Edit"):
         inputs = payload.get("tool_input", {})
         command = inputs.get("command", "")
         path = inputs.get("file_path") if tool in ("Write", "Edit") else None
-        cwd = payload.get("cwd") or os.getcwd()
-        session = str(payload.get("session_id", ""))
         background = bool(inputs.get("run_in_background"))
+        refusal = gate(
+            cwd,
+            command,
+            session,
+            agent="agy" if agy else "codex" if codex else "claude",
+            background=background,
+            tool=tool,
+            path=path,
+            content=inputs.get("content", "") + "\n" + inputs.get("new_string", ""),
+        )
+        if refusal:
+            deny(refusal, agy)
+            return
         if tool == "Bash":
-            refusal = gate(
-                cwd,
-                command,
-                session,
-                agent="agy" if agy else "codex" if codex else "claude",
-                background=background,
-            )
+            refusal = None
             if os.environ.get("TH_INTERCEPT") != "0":
                 loose = untracked(command, cwd, background=background)
             body, trailing = split_background(command)
@@ -208,8 +223,11 @@ def main(payload, codex=False, agy=False):
                 reminders(
                     payload.get("cwd", os.getcwd()),
                     trigger,
-                    str(payload.get("session_id", "")),
+                    session,
                     path,
+                    command=command,
+                    tool=tool,
+                    background=background,
                 )
             )
         if tool != "Bash" or not (classify(command) or loose):

@@ -173,6 +173,10 @@ def main():
                         break
                     state['checks'].append([now, item, session])
         path.write_text(json.dumps(state, ensure_ascii=False))
+    if event == 'UserPromptSubmit' and session:
+        sys.path.insert(0, os.environ.get('TH_HARNESS_SRC', str(Path(__file__).resolve().parents[2] / 'src')))
+        from team_harness.doc_triggers import note_prompt
+        note_prompt(str(session), payload.get('prompt', ''))
     if rule:
         try:
             with (watch / 'guard.log').open('a') as log:
