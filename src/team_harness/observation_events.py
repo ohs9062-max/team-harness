@@ -80,7 +80,7 @@ def inbox_owner(workspace: str) -> str:
     """Match the shell project_owner rule while preserving the task owner."""
     override = os.environ.get("TH_INBOX_OWNER")
     if override:
-        workspace = override
+        return override
     else:
         try:
             result = subprocess.run(

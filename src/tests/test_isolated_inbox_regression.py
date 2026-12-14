@@ -114,3 +114,19 @@ def test_direct_job_from_linked_worktree(tmp_path: Path) -> None:
         print("isolated inbox:", inbox.read_text().strip())
         assert "exit_code=7" in inbox.read_text()
         assert not (main / ".claude/inbox.md").exists()
+
+
+def test_explicit_owner_bypasses_isolated_watch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = tmp_path / "account"
+    owner = account / "project"
+    (owner / ".claude").mkdir(parents=True)
+    watch = tmp_path / "watch"
+    monkeypatch.setenv("HOME", str(tmp_path / "isolated-home"))
+    monkeypatch.setenv("TH_WATCH_DIR", str(watch))
+    monkeypatch.setenv("TH_INBOX_OWNER", str(owner))
+    monkeypatch.setattr(pwd, "getpwuid", lambda _: SimpleNamespace(pw_dir=str(account)))
+    _append(str(tmp_path), "session", "explicit notification")
+    assert "explicit notification" in (owner / ".claude/inbox.md").read_text()
+    assert not (watch / "isolated-inbox/.claude/inbox.md").exists()
