@@ -201,22 +201,24 @@ handle_daemon_event() {
 
   # 1. 소유 작업 공간의 .claude/inbox.md에 한 줄 append
   if [[ -n $owner && -d $owner ]]; then
-    local inbox_file="$owner/.claude/inbox.md"
+    local delivery_owner
+    delivery_owner=$(th_python -c 'import sys; from team_harness.observation_events import inbox_owner; print(inbox_owner(sys.argv[1]))' "$owner")
+    local inbox_file="$delivery_owner/.claude/inbox.md"
     local inbox_size now_epoch route inbox_offset
     route=$(cat "$task/.th_session" 2>/dev/null || true)
     [[ -n $route && $route != */* && $route != . && $route != .. && $route != '*' && $route != *$'\t'* && $route != *$'\n'* ]] || route='*'
-    mkdir -p "$owner/.claude"
-    cleanup_inbox_waiter_registry "$owner"
+    mkdir -p "$delivery_owner/.claude"
+    cleanup_inbox_waiter_registry "$delivery_owner"
     touch "$inbox_file"
     (
       flock -x 202
       inbox_offset=$(wc -c < "$inbox_file")
-      printf '%s\t%s\n' "$inbox_offset" "$route" >> "$owner/.claude/inbox.routes"
+      printf '%s\t%s\n' "$inbox_offset" "$route" >> "$delivery_owner/.claude/inbox.routes"
       th_python "$script_dir/../src/team_harness/one_line.py" "$now_time | $name | $event_type | $summary | $v_res$jev_suffix" >> "$inbox_file"
       inbox_size=$(wc -c < "$inbox_file")
       now_epoch=$(date +%s)
-      record_inbox_append "$owner" "$inbox_size" "$now_epoch" "$route" "$(cat "$task/.th_session_agent" 2>/dev/null || printf unknown)"
-    ) 202>"$owner/.claude/.inbox_cursor.lock"
+      record_inbox_append "$delivery_owner" "$inbox_size" "$now_epoch" "$route" "$(cat "$task/.th_session_agent" 2>/dev/null || printf unknown)"
+    ) 202>"$delivery_owner/.claude/.inbox_cursor.lock"
   fi
 
   # 2. notify-send 데스크톱 알림 (있으면 실행, 없으면 건너뜀)

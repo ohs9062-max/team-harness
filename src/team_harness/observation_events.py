@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import sqlite3
 import subprocess
 from typing import Callable
@@ -79,26 +80,44 @@ def inbox_owner(workspace: str) -> str:
     """Match the shell project_owner rule while preserving the task owner."""
     override = os.environ.get("TH_INBOX_OWNER")
     if override:
-        return override
+        workspace = override
+    else:
+        try:
+            result = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    workspace,
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-common-dir",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=5,
+            )
+            common = Path(result.stdout.strip())
+            if common.name == ".git":
+                workspace = str(common.parent)
+        except (OSError, subprocess.SubprocessError):
+            pass
     try:
-        result = subprocess.run(
-            [
-                "git",
-                "-C",
-                workspace,
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-common-dir",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=5,
-        )
-        common = Path(result.stdout.strip())
-        if common.name == ".git":
-            return str(common.parent)
-    except (OSError, subprocess.SubprocessError):
+        account = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+        owner = Path(workspace).resolve()
+        watch = watch_dir().resolve()
+        current_home = Path(os.environ.get("HOME", str(account))).resolve()
+        default_watch = (account / ".team-harness/watch").resolve()
+        is_test_home = current_home != account and owner.is_relative_to(current_home)
+        if (
+            watch != default_watch
+            and owner.is_relative_to(account)
+            and not is_test_home
+        ):
+            isolated = watch / "isolated-inbox"
+            (isolated / ".claude").mkdir(parents=True, exist_ok=True)
+            return str(isolated)
+    except (OSError, KeyError, RuntimeError, ValueError):
         pass
     return workspace
 
