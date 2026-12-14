@@ -269,6 +269,19 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
         }
         for name in sorted(names):
             p = base / name
+            if name in volatile and any(base.is_relative_to(w) for w in worktrees):
+                continue
+            if p.is_symlink():
+                result[str(p.relative_to(path))] = "symlink:" + os.readlink(p)
+                continue
+            if p.parent == task and (
+                name in volatile
+                or name.startswith(".th_")
+                or name.endswith(".pid")
+                or name.endswith(".log")
+            ):
+                continue
+            mode = os.lstat(p).st_mode
             # Only names actually written by the harness are bookkeeping. In
             # particular, arbitrary .th_* names and logs remain evidence.
             harness_record = name in {
@@ -334,10 +347,10 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
                 )
                 or re.fullmatch(r"\.th_failure_[a-f0-9]{64}", name)
             )
-            if harness_record and base.is_relative_to(task):
-                if base == task:
+            if stat.S_ISREG(mode) and harness_record and base.is_relative_to(task):
+                if base == task and name == "exec_failure_evidence.json":
                     continue
-                if event_ids and not p.is_symlink():
+                if base != task and event_ids:
                     if name in {
                         ".th_exec_event",
                         ".th_job_exec_event",
@@ -352,19 +365,6 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
                             continue
                     else:
                         continue
-            if name in volatile and any(base.is_relative_to(w) for w in worktrees):
-                continue
-            if p.is_symlink():
-                result[str(p.relative_to(path))] = "symlink:" + os.readlink(p)
-                continue
-            if p.parent == task and (
-                name in volatile
-                or name.startswith(".th_")
-                or name.endswith(".pid")
-                or name.endswith(".log")
-            ):
-                continue
-            mode = os.lstat(p).st_mode
             if not stat.S_ISREG(mode):
                 result[str(p.relative_to(path))] = "special:" + special_kind(mode)
             else:

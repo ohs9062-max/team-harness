@@ -922,3 +922,56 @@ def test_nested_symlink_record_is_evidence(tmp_path: Path) -> None:
     assert cc.adopt_snapshot(tmp_path, tmp_path)[
         "nested/exec_failure_evidence.json"
     ].startswith("symlink:")
+
+
+def test_adopt_snapshot_exclusion_matrix(tmp_path: Path) -> None:
+    # Rows: location, name, content/type, expected to remain evidence.
+    rows = [
+        ("", "exec_failure_evidence.json", "valid", False),
+        ("", "exec_failure_evidence.json", "broken", False),
+        ("", "exec_failure_evidence.json", "link", True),
+        ("", ".th_exec_event", "link", True),
+        ("", "ordinary.json", "valid", True),
+        ("", "ordinary.json", "broken", True),
+        ("", "ordinary.json", "link", True),
+        ("harness", "exec_failure_evidence.json", "valid", False),
+        ("harness", "exec_failure_evidence.json", "broken", True),
+        ("harness", "exec_failure_evidence.json", "link", True),
+        ("harness", ".th_context.json", "valid", False),
+        ("harness", ".th_context.json", "broken", True),
+        ("harness", ".th_context.json", "link", True),
+        ("harness", "ordinary.json", "valid", True),
+        ("harness", "ordinary.json", "broken", True),
+        ("harness", "ordinary.json", "link", True),
+        ("data", "exec_failure_evidence.json", "valid", True),
+        ("data", "exec_failure_evidence.json", "broken", True),
+        ("data", "exec_failure_evidence.json", "link", True),
+        ("data", "ordinary.json", "valid", True),
+        ("data", "ordinary.json", "broken", True),
+        ("data", "ordinary.json", "link", True),
+    ]
+    for index, (location, name, kind, expected) in enumerate(rows):
+        task = tmp_path / str(index)
+        base = task / location
+        base.mkdir(parents=True)
+        if location == "harness":
+            (base / ".th_job_exec_event").write_text('{"event_id":"one"}')
+        target = base / name
+        if kind == "link":
+            target.symlink_to("missing")
+        else:
+            target.write_text('{"event_id":"one"}' if kind == "valid" else "{broken")
+        key = str(target.relative_to(task))
+        assert (key in cc.adopt_snapshot(task, task)) is expected, (
+            location,
+            name,
+            kind,
+        )
+
+
+def test_adopt_snapshot_nested_special_record_is_evidence(tmp_path: Path) -> None:
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (nested / ".th_exec_event").write_text('{"event_id":"one"}')
+    os.mkfifo(nested / ".th_owner")
+    assert cc.adopt_snapshot(tmp_path, tmp_path)["nested/.th_owner"] == "special:fifo"
