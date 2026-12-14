@@ -189,6 +189,28 @@ test -s VERDICT.md
 """
 
 
+def _valid_record_json(path: Path) -> bool:
+    try:
+        if path.is_symlink() or not stat.S_ISREG(path.lstat().st_mode):
+            return False
+        json.loads(path.read_text())
+        return True
+    except (OSError, UnicodeError, ValueError):
+        return False
+
+
+def _record_event_id(path: Path) -> str | None:
+    """Read an event identifier only from a regular, non-symlink file."""
+    try:
+        if path.is_symlink() or not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        data = json.loads(path.read_text())
+        event_id = data.get("event_id") if isinstance(data, dict) else None
+        return event_id if isinstance(event_id, str) and event_id else None
+    except (OSError, UnicodeError, ValueError):
+        return None
+
+
 def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
     """Freeze input files while excluding the verifier and harness bookkeeping."""
     ignored = {
@@ -240,6 +262,11 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
             if p.is_symlink():
                 result[str(p.relative_to(path))] = "symlink:" + os.readlink(p)
                 dirs.remove(name)
+        event_ids = {
+            event_id
+            for marker in (".th_exec_event", ".th_job_exec_event")
+            if (event_id := _record_event_id(base / marker)) is not None
+        }
         for name in sorted(names):
             p = base / name
             # Only names actually written by the harness are bookkeeping. In
@@ -308,7 +335,23 @@ def adopt_snapshot(path: Path, task: Path) -> dict[str, str]:
                 or re.fullmatch(r"\.th_failure_[a-f0-9]{64}", name)
             )
             if harness_record and base.is_relative_to(task):
-                continue
+                if base == task:
+                    continue
+                if event_ids and not p.is_symlink():
+                    if name in {
+                        ".th_exec_event",
+                        ".th_job_exec_event",
+                        "exec_failure_evidence.json",
+                    }:
+                        if _record_event_id(p) in event_ids:
+                            continue
+                    elif name.endswith(".json") or name.startswith(
+                        ".th_job_exec_event."
+                    ):
+                        if _valid_record_json(p):
+                            continue
+                    else:
+                        continue
             if name in volatile and any(base.is_relative_to(w) for w in worktrees):
                 continue
             if p.is_symlink():

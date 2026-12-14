@@ -184,6 +184,7 @@ def test_exit_evidence_and_nested_harness_records_do_not_invalidate_pass(
     assert (task / "exec_failure_evidence.json").is_file()
     nested = task / "trial_job"
     nested.mkdir()
+    (nested / ".th_job_exec_event").write_text(json.dumps({"event_id": "fixture"}))
     (nested / ".th_job_completed").write_text("completed")
     (nested / ".th_daemon.handoff_wait.123").write_text("waiting")
     assert cc.verdict(folder)[1]["terra"][0] == "PASS"

@@ -67,9 +67,9 @@ def test_adopt_snapshot_task_logs_and_nested_evidence(tmp_path: Path) -> None:
         tmp_path / "custom.pid",
         tmp_path / ".th_custom",
         tmp_path / "exec_failure_evidence.json",
-        nested / ".th_exec_event",
     ):
         path.write_text("bookkeeping")
+    (nested / ".th_exec_event").write_text('{"event_id":"fixture"}')
     (nested / "normal.log").write_text("evidence")
     (tmp_path / "REPORT.md").write_text("evidence")
     assert set(cc.adopt_snapshot(tmp_path, tmp_path)) == {
@@ -889,3 +889,36 @@ def test_adopt_omits_symlinks_from_copied_source(
     (source / "broken").symlink_to("changed")
     results, _ = cc.evaluate(folder, data)
     assert "원본 변경" in results["terra"][1]
+
+
+def test_nested_harness_records_require_valid_matching_event(tmp_path: Path) -> None:
+    nested = tmp_path / "data"
+    nested.mkdir()
+    evidence = nested / "exec_failure_evidence.json"
+    evidence.write_text('{"event_id":"one"}')
+    before = cc.adopt_snapshot(tmp_path, tmp_path)
+    evidence.write_text('{"event_id":"two"}')
+    assert cc.adopt_snapshot(tmp_path, tmp_path) != before
+    marker = nested / ".th_job_exec_event"
+    marker.write_text('{"event_id":"one"}')
+    assert "data/exec_failure_evidence.json" in cc.adopt_snapshot(tmp_path, tmp_path)
+    evidence.write_text('{"event_id":"one"}')
+    assert cc.adopt_snapshot(tmp_path, tmp_path) == {}
+    evidence.write_text("{broken")
+    assert "data/exec_failure_evidence.json" in cc.adopt_snapshot(tmp_path, tmp_path)
+    (nested / ".th_context.json").write_text("{broken")
+    assert "data/.th_context.json" in cc.adopt_snapshot(tmp_path, tmp_path)
+    marker.write_text("{broken")
+    assert "data/.th_job_exec_event" in cc.adopt_snapshot(tmp_path, tmp_path)
+
+
+def test_nested_symlink_record_is_evidence(tmp_path: Path) -> None:
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (nested / ".th_exec_event").write_text('{"event_id":"one"}')
+    target = tmp_path / "target"
+    target.write_text('{"event_id":"one"}')
+    (nested / "exec_failure_evidence.json").symlink_to(target)
+    assert cc.adopt_snapshot(tmp_path, tmp_path)[
+        "nested/exec_failure_evidence.json"
+    ].startswith("symlink:")
