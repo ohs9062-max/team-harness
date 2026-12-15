@@ -115,13 +115,37 @@ bash scripts/th-test.sh src/tests/test_x.py -q                                  
 
 ## 9. 문서 지도
 
+"읽을 때"의 `수정:<경로>`는 그 경로를 고칠 때 해당 문서를 읽으라는 알림을 띄운다(`doc_triggers.parse_map`). 쉼표로 여러 조건을 적는다.
+
 | 문서 | 내용 | 읽을 때 |
 |---|---|---|
-| `design/requirements.md` | 사용자 요구·구현 상태·알려진 결함 | 지시서 |
-| `design/designs/operating_policy.md` | 운영 정책 상세 | 실험, 지시서 |
-| `design/decisions.md` | 결정 기록 | push, 수정:src/** |
-| `design/designs/` | 구속력 있는 설계 | 수정:src/** |
+| `design/requirements.md` | 사용자 요구(R)·구현 상태·알려진 결함(K) 추적표 | 지시서 |
+| `design/designs/operating_policy.md` | 운영 정책 상세: 모델·위임·검증·재실행 | 실험, 지시서 |
+| `design/decisions.md` | 결정 기록(TH-D) | push, 수정:src/** |
+| `design/coordinator_journal.md` | 코디네이터 current_status·work_log 형식 | 수정:scripts/journal-hook.sh, 수정:scripts/install-journal-rule.sh |
+| `design/designs/exec_pipeline.md` | 공통 실행 파이프라인과 PATH shim 연결 | 수정:src/team_harness/exec_*.py, 수정:src/team_harness/launch_shim.py, 수정:shim/*, 수정:scripts/hooks/* |
+| `design/designs/interception_matrix.md` | 가로채기 지점별 적용 경로와 실측 | 수정:scripts/hooks/*, 수정:scripts/th-intercept-check.sh, 수정:src/team_harness/launch_*.py |
+| `design/designs/global_apply.md` | 전역 자동 적용(hook·shim·전역 지시 설치) | 수정:src/team_harness/deployment.py, 수정:scripts/th-sync.sh, 수정:scripts/install-*.sh |
+| `design/designs/reliability-and-global-deployment.md` | 문서 편집 보존·전역 배포·maintenance | 수정:src/team_harness/maintenance.py, 수정:src/team_harness/deployment.py |
+| `design/designs/worker_context_rollover.md` | 워커 문맥 상한·롤오버·작업 예산·인계 | 수정:src/team_harness/worker_context.py, 수정:src/team_harness/watch_inspect.py, 수정:src/team_harness/task_budget.py, 수정:src/team_harness/rollover_paths.py, 수정:src/team_harness/worker_relaunch.py |
+| `design/designs/worker_digest.md` | 워커 판정과 요약의 분리 | 수정:src/team_harness/worker_digest.py, 수정:scripts/th-watch-lib.sh |
+| `design/designs/worker-judgment-durability-guide.md` | 워커 판단 결과 보존·단계 재생 | 수정:src/team_harness/step_records.py |
+| `design/designs/worker-rate-limit-circuit-breaker.md` | 사용량 한도·실패 차단기 | 수정:src/team_harness/quota_lock.py, 수정:src/team_harness/failure_gate.py |
+| `design/designs/process-lifecycle-and-reaping.md` | 워커 프로세스 수명·고아 정리 | 수정:src/team_harness/task_stop.py, 수정:src/team_harness/proc_observer.py, 수정:src/team_harness/registry_hygiene.py |
+| `design/designs/independent_crosscheck.md` | 독립 채택 검증(th-adopt·crosscheck) | 수정:src/team_harness/crosscheck.py, 수정:src/team_harness/auto_adopt.py, 수정:src/team_harness/adoption_gate.py, 수정:scripts/th-adopt.sh, 수정:scripts/th-crosscheck.sh |
+| `design/designs/state_index_db.md` | 상태 색인 DB(th-db·th-why) | 수정:src/team_harness/state_*.py, 수정:scripts/th-db.sh, 수정:scripts/th-why.sh |
+| `design/designs/inbox-session-routing.md` | inbox 사건의 세션별 전달 | 수정:src/team_harness/inbox_events.py, 수정:src/team_harness/detached_inbox.py, 수정:src/team_harness/session_route.py |
+| `design/designs/workspace_docs_policy.md` | 워크스페이스 규칙 문서 작성·이관 | 수정:src/team_harness/docs_migrate.py |
+| `design/designs/bounded-coordinator-file-reading.md` | SDK 코디네이터 파일 읽기 범위 제한 | 수정:src/team_harness/tools/fs_tools.py |
+| `design/designs/coordinator-shell-command-lifecycle.md` | SDK 코디네이터 셸 명령 수명 | 수정:src/team_harness/tools/shell_tools.py, 수정:src/team_harness/coordinator/* |
+| `design/designs/embedded-caller-run-and-spawn-contract.md` | 임베디드 호출자 실행 기록·작업 할당 규약 | 수정:src/team_harness/caller_contract.py |
+| `design/designs/jev-decision-router.md` | Jev 결정 라우터 | 수정:src/team_harness/decisions/* |
+| `design/designs/jev-all-paths.md` | 모든 실행 경로의 Jev 조언 | 수정:src/team_harness/decisions/* |
+| `design/designs/documentation-site.md` | 공개 문서 사이트 설계 | |
+| `design/user_config/worker_suffix.md` | 모든 워커 지시서 뒤에 붙는 공통 규칙 | 수정:design/user_config/* |
 | `design/harness_protocol/` | MODE A/B/C 정본 | th protocol |
+| `design/analysis/` | 과거 분석 기록(참고용) | |
+| `docs/archive/` | AGENTS.md에서 옮긴 경위·사례 | |
 | `docs/upstream/` | upstream 원문(참고용, 구속력 없음) | |
 
 세션 시작엔 이 표만, 문서 본문은 알림이 올 때 해당 절만 읽는다.
