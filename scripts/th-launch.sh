@@ -348,6 +348,14 @@ if [[ -n $recovery_summary ]]; then
 ---
 $recovery_summary"
 fi
+# A rollover leaves where the last session read (task_budget.handoff_note) so
+# the next session does not explore the same code again from scratch.
+if [[ -s "$task_dir/HANDOFF_READS.md" ]]; then
+  task_body="$task_body
+
+---
+$(head -c 6000 "$task_dir/HANDOFF_READS.md")"
+fi
 
 worker_header='너는 team-harness 워커다(TH_ROLE=worker). 코디네이터가 아니다. 이 지시서의 작업만 하고 결과는 결과 폴더에만 남긴다.'
 prompt="$worker_header

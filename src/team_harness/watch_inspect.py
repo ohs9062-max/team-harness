@@ -20,6 +20,14 @@ from team_harness.agents.session_capture import _read_prefix_and_tail
 from team_harness.agents.session_capture import extract_session_id
 from team_harness.agents.template import DEFAULT_AGENT_TEMPLATES
 from team_harness.config import load_worker_context_settings
+from team_harness.task_budget import handoff_note
+from team_harness.task_budget import inherited_usage
+from team_harness.task_budget import MAX_ADAPTIVE_CAP
+from team_harness.task_budget import overlap_ratio
+from team_harness.task_budget import own_usage
+from team_harness.task_budget import REREAD_RATIO
+from team_harness.task_budget import session_activity
+from team_harness.task_budget import task_budget
 from team_harness.tracking.persistence import write_json_atomic
 from team_harness.worker_context import ContextRequest
 from team_harness.worker_context import decide
@@ -275,23 +283,89 @@ def main(task: Path) -> None:
                         digest = hashlib.sha256(content).hexdigest()
                     except FileNotFoundError:
                         mtime, digest = None, None
+                    activity = session_activity(measurement.source)
+                    if activity.total_input is not None:
+                        # Any new session (rollover, auto-continue, manual
+                        # relaunch) keeps the task's earlier usage.
+                        if state.get("session_source") not in (
+                            None,
+                            measurement.source,
+                        ):
+                            state["spent"] = int(state.get("spent") or 0) + int(
+                                state.get("session_total") or 0
+                            )
+                        if state.get("session_source") != measurement.source:
+                            state["session_source"] = measurement.source
+                            state["session_total"] = activity.total_input
+                            write_json_atomic(path=state_file, payload=state)
+                        state["session_total"] = activity.total_input
+                    at_boundary = mtime is not None and mtime > float(
+                        state["last_check"]
+                    )
+                    used = own_usage(state) + inherited_usage(task)
+                    limit = task_budget(task)
+                    if (
+                        at_boundary
+                        and used > limit
+                        and state.get("split_mtime") != mtime
+                    ):
+                        state["split_mtime"] = mtime
+                        write_json_atomic(path=state_file, payload=state)
+                        message = stop_for_split(
+                            task,
+                            worker_pid,
+                            f"작업 누적 입력 {used:,} > 작업 예산 {limit:,}",
+                        )
+                        print(f"split_needed\t0\t{message}")
+                        return
+                    cap = int(
+                        state.get("cap")
+                        or metadata.get("context_budget")
+                        or load_worker_context_settings(workspace).soft_cap_tokens
+                    )
                     action = rollover_decision(
                         measurement.input_tokens
                         if measurement.measurement_status == "measured"
                         and decision.reason != "worker_context_disabled"
                         else None,
-                        metadata.get("context_budget")
-                        or load_worker_context_settings(workspace).soft_cap_tokens,
+                        cap,
                         mtime,
                         float(state["last_check"]),
                         int(state["count"]),
                         digest != state.get("last_hash"),
                     )
+                    ratio = overlap_ratio(activity.reads, state.get("prev_reads"))
+                    if (
+                        action == "rollover"
+                        and int(state["count"]) >= 1
+                        and ratio >= REREAD_RATIO
+                    ):
+                        if not state.get("cap_raised") and cap < MAX_ADAPTIVE_CAP:
+                            # A fresh session that only re-read the previous
+                            # session's code would re-read it again after a
+                            # rollover; keep it and widen the cap once instead.
+                            state.update(
+                                cap=min(int(cap * 1.5), MAX_ADAPTIVE_CAP),
+                                cap_raised=True,
+                                last_check=mtime,
+                                last_hash=digest,
+                            )
+                            write_json_atomic(path=state_file, payload=state)
+                            log_context_problem(
+                                task,
+                                f"re-read {ratio:.0%}; context cap {cap} -> {state['cap']}",
+                            )
+                            return
+                        action = "split_needed"
+                        state["count"] = max(int(state["count"]), 3)
+                        state["reread_ratio"] = round(ratio, 2)
                     if action == "split_needed" and state.get("split_mtime") != mtime:
                         state["split_mtime"] = mtime
                         write_json_atomic(path=state_file, payload=state)
                         reason = (
-                            "롤오버 3회 초과"
+                            f"롤오버 뒤 같은 코드 재탐색 {state['reread_ratio']:.0%}"
+                            if state.get("reread_ratio")
+                            else "롤오버 3회 초과"
                             if int(state["count"]) >= 3
                             else "진척 없이 상한 도달"
                         )
@@ -317,11 +391,19 @@ def main(task: Path) -> None:
                             stage = "park"
                             park_worker_if_needed("context_cap_exceeded")
                             stage = "relaunch"
+                            (task / "HANDOFF_READS.md").write_text(
+                                handoff_note(activity, ratio), encoding="utf-8"
+                            )
                             relaunch_worker(task, args, workspace)
                             state.update(
                                 last_check=mtime,
                                 last_hash=digest,
                                 count=int(state["count"]) + 1,
+                                spent=int(state.get("spent") or 0)
+                                + int(activity.total_input or 0),
+                                session_total=0,
+                                session_source=None,
+                                prev_reads=activity.reads,
                             )
                             write_json_atomic(path=state_file, payload=state)
                         except (OSError, ValueError, subprocess.SubprocessError) as exc:
