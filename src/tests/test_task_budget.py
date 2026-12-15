@@ -13,8 +13,12 @@ from team_harness import watch_inspect
 from team_harness.worker_context import ContextMeasurement
 
 
-def rollout(path: Path, total: int, commands: list[str], big: int = 0) -> Path:
-    rows = [{"type": "compacted", "payload": {}}]
+def rollout(
+    path: Path, total: int, commands: list[str], big: int = 0, compactions: int = 0
+) -> Path:
+    rows: list[dict[str, Any]] = [
+        {"type": "compacted", "payload": {}} for _ in range(compactions)
+    ]
     for index, command in enumerate(commands):
         rows.append(
             {
@@ -189,13 +193,7 @@ def test_rollover_records_usage_and_handoff(boundary: Any):
 def test_reread_widens_cap_once_then_splits(boundary: Any):
     task, calls, source, _ = boundary
     rollout(source["path"], 300_000, ["sed -n '1,280p' src/big.py"])
-    state(
-        task,
-        count=1,
-        prev_reads={"src/big.py": [[1, 300]]},
-        compaction_source=str(source["path"]),
-        compactions=1,
-    )
+    state(task, count=1, prev_reads={"src/big.py": [[1, 300]]})
     watch_inspect.main(task)
     assert calls == []
     saved = json.loads((task / "rollover_state.json").read_text())
@@ -209,8 +207,6 @@ def test_reread_widens_cap_once_then_splits(boundary: Any):
         count=1,
         cap=100,
         cap_raised=True,
-        compaction_source=str(source["path"]),
-        compactions=1,
         prev_reads={"src/big.py": [[1, 300]]},
         last_hash=hashlib.sha256(b"x").hexdigest(),
     )
@@ -264,16 +260,42 @@ def test_double_cap_waits_for_unsafe_step(boundary: Any):
     assert calls == []
 
 
-def test_compaction_precedes_rollover(boundary: Any):
+@pytest.mark.parametrize(
+    ("compactions", "current_tokens", "has_boundary", "expected_rollover"),
+    [
+        pytest.param(
+            0, 100_000, True, True, id="no_compaction_100k_over_1_5x_boundary"
+        ),
+        pytest.param(1, 100_000, True, True, id="compacted_100k_over_1_5x_boundary"),
+        pytest.param(
+            0, 125_000, False, True, id="no_compaction_125k_over_2x_no_boundary"
+        ),
+        pytest.param(1, 125_000, False, True, id="compacted_125k_over_2x_no_boundary"),
+        pytest.param(0, 75_000, True, False, id="over_cap_75k_under_1_5x_continues"),
+        pytest.param(0, 90_000, True, False, id="at_1_5x_90k_continues"),
+        pytest.param(1, 85_000, True, False, id="compacted_85k_under_1_5x_continues"),
+    ],
+)
+def test_rollover_thresholds(
+    boundary: Any,
+    compactions: int,
+    current_tokens: int,
+    has_boundary: bool,
+    expected_rollover: bool,
+) -> None:
     task, calls, source, tokens = boundary
-    tokens["current"] = 160
-    source["path"].write_text("{}\n")
-    state(task)
+    (task / "task.md").write_text("---\ntask_key: test\ncontext_budget: 60000\n---\n")
+    tokens["current"] = current_tokens
+    rollout(source["path"], 100_000, ["ls"], compactions=compactions)
+    if has_boundary:
+        state(task)
+    else:
+        (task / "STATUS").write_text("t START step=a replay=safe\n")
+        os.utime(task / "WORKLOG.md", (1_000, 1_000))
+        state(task, last_check=2_000)
     watch_inspect.main(task)
-    assert calls == []
-    rollout(source["path"], 1000, ["ls"])
-    watch_inspect.main(task)
-    assert calls == [("stop", 12345), ("launch",)]
+    expected = [("stop", 12345), ("launch",)] if expected_rollover else []
+    assert calls == expected
 
 
 def test_context_cap_precedence():

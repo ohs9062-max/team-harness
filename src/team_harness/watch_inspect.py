@@ -365,8 +365,6 @@ def main(task: Path) -> None:
                         int(state["count"]),
                         digest != state.get("last_hash"),
                     )
-                    if not activity.compactions:
-                        action = "continue"
                     ratio = overlap_ratio(activity.reads, state.get("prev_reads"))
                     if (
                         action == "rollover"
