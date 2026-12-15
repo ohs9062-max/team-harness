@@ -112,13 +112,21 @@ async def wait_with_rollover(
             )
             if done:
                 return False
-            if monitor.check(state) == "rollover":
+            action = monitor.check(state)
+            if action == "rollover":
                 manager.kill(state.id)
                 await manager.ensure_group_dead(state.id)
                 await waiter
                 state.status = "running"
                 state.finished_at = None
                 return True
+            if action == "split_needed" and state.failure_classification:
+                # Past the rollover limit the worker would otherwise run with no
+                # context cap; stop it and leave the split classification.
+                manager.kill(state.id)
+                await manager.ensure_group_dead(state.id)
+                await waiter
+                return False
     finally:
         if not waiter.done():
             waiter.cancel()

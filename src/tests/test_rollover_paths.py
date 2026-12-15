@@ -291,3 +291,39 @@ async def test_protocol_live_boundary_terminates_then_respawns(
         agent_type="codex", prompt="p", cwd=str(tmp_path), timeout_sec=10, task_key="t"
     )
     assert result.success and len(killed) == 1
+
+
+@pytest.mark.asyncio
+async def test_split_needed_stops_worker_without_relaunch() -> None:
+    """Past the rollover limit the worker must stop, not run uncapped."""
+    finished = asyncio.Event()
+
+    class Proc:
+        async def wait(self) -> int:
+            await finished.wait()
+            return -15
+
+    class Manager:
+        killed: list[str] = []
+
+        def kill(self, agent_id: str) -> None:
+            self.killed.append(agent_id)
+            finished.set()
+
+        async def ensure_group_dead(self, agent_id: str) -> None:
+            return None
+
+    class Monitor:
+        def check(self, state: Any) -> str:
+            state.failure_classification = {"category": "split_needed"}
+            return "split_needed"
+
+    state = cast(Any, type("S", (), {"id": "a", "proc": Proc()})())
+    state.failure_classification = None
+    manager = Manager()
+    relaunched = await rollover_paths.wait_with_rollover(
+        cast(Any, manager), state, cast(Any, Monitor()), timeout=5
+    )
+    assert relaunched is False
+    assert manager.killed == ["a"]
+    assert state.failure_classification == {"category": "split_needed"}

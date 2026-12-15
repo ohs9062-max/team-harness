@@ -89,7 +89,7 @@ def test_no_boundary_does_nothing(scenario: Any):
     assert not calls
 
 
-def test_split_without_progress_only_notifies(scenario: Any):
+def test_split_without_progress_stops_worker(scenario: Any):
     import hashlib
 
     task, calls, output = scenario
@@ -100,8 +100,9 @@ def test_split_without_progress_only_notifies(scenario: Any):
     }
     (task / "rollover_state.json").write_text(json.dumps(state))
     watch_inspect.main(task)
-    assert not calls
+    assert calls == [("stop", 12345)]
     assert "작업 분할 필요" in output.readouterr().out
+    assert "작업 분할 필요" in (task / "FAILED").read_text()
 
 
 def test_three_rollover_limit(scenario: Any):
@@ -110,8 +111,19 @@ def test_three_rollover_limit(scenario: Any):
         json.dumps({"last_check": 0, "count": 3, "last_hash": None})
     )
     watch_inspect.main(task)
-    assert not calls
-    assert "작업 분할 필요" in output.readouterr().out
+    assert calls == [("stop", 12345)]
+    assert "롤오버 3회 초과" in output.readouterr().out
+    assert (task / "FAILED").is_file()
+
+
+def test_split_does_not_overwrite_done(scenario: Any):
+    task, calls, _ = scenario
+    (task / "rollover_state.json").write_text(
+        json.dumps({"last_check": 0, "count": 3, "last_hash": None})
+    )
+    (task / "DONE").write_text("")
+    watch_inspect.main(task)
+    assert not (task / "FAILED").exists()
 
 
 def test_rollover_is_excluded_from_retry_count(tmp_path: Path):

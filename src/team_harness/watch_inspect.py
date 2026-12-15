@@ -83,6 +83,31 @@ def resolve_captured_session(task: Path, agent_type: str, session_id: str) -> st
     return session_id
 
 
+def stop_for_split(task: Path, worker_pid: int | None, reason: str) -> str:
+    """Stop a worker that must be split instead of letting it run uncapped.
+
+    A split request used to be a notice only, so after the rollover limit the
+    worker kept going without any context cap (2026-12-15: one session spent
+    7.7M input tokens and a second worker was launched beside it).  FAILED is
+    the existing terminal marker every retry and continue path already honours.
+    """
+    stopped = "워커 종료"
+    if worker_pid is not None and pid_alive(worker_pid):
+        try:
+            terminate_worker_group(worker_pid, task=task)
+        except (OSError, ValueError) as exc:
+            stopped = f"워커 종료 실패: {exc}"
+    message = f"작업 분할 필요 — {reason}, {stopped}"
+    failed = task / "FAILED"
+    if not failed.exists() and not (task / "DONE").exists():
+        failed.write_text(
+            message
+            + ". 남은 일을 새 작업으로 나누고 task.md에 parent_task로 이 폴더를 적을 것.\n",
+            encoding="utf-8",
+        )
+    return message
+
+
 def main(task: Path) -> None:
     if (task / "STOPPED_BY_USER").exists():
         return
@@ -265,7 +290,14 @@ def main(task: Path) -> None:
                     if action == "split_needed" and state.get("split_mtime") != mtime:
                         state["split_mtime"] = mtime
                         write_json_atomic(path=state_file, payload=state)
-                        print("split_needed\t0\t작업 분할 필요")
+                        reason = (
+                            "롤오버 3회 초과"
+                            if int(state["count"]) >= 3
+                            else "진척 없이 상한 도달"
+                        )
+                        print(
+                            f"split_needed\t0\t{stop_for_split(task, worker_pid, reason)}"
+                        )
                         return
                     if action == "rollover" and worker_pid is not None:
                         failure_marker = task / ".th_rollover_failure"
