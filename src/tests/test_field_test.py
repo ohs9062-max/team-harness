@@ -234,3 +234,16 @@ def test_doc_lookup_scenario_coverage_and_prompt():
         "scripts/hooks/th-exec-pipeline.py",
     ):
         assert (scenario.name, "claude") in ft.select(ft._scenarios(), [path])
+
+
+def test_results_skip_plain_string_messages(tmp_path: Path) -> None:
+    records = [
+        {"type": "system", "message": "plain text status"},
+        {
+            "message": {
+                "content": [{"type": "tool_result", "content": "exit_code=127 token"}]
+            }
+        },
+    ]
+    run = ft.Run("claude", "", records, tmp_path, tmp_path)
+    assert run.results() == ["exit_code=127 token"]

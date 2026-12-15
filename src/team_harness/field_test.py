@@ -58,7 +58,10 @@ class Run:
         """Tool results (Claude) or command outputs (Codex) as plain text."""
         found = []
         for record in self.records:
-            content = (record.get("message") or {}).get("content")
+            message = record.get("message")
+            # Some Claude stream records carry a plain-string message; reading
+            # it as a dict crashed the judge mid-run (2026-12-15).
+            content = message.get("content") if isinstance(message, dict) else None
             for block in content if isinstance(content, list) else []:
                 if isinstance(block, dict) and block.get("type") == "tool_result":
                     value = block.get("content")
