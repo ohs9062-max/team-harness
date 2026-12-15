@@ -535,6 +535,20 @@ WIP 커밋 없이 인계한다. TH-D28 digest와 ths에 한 줄만 더하며 새
 | run/repl | agent_tools의 manager 대기 및 자동 계속 재호출 |
 | protocol mode A/B/C | mode_c 공통 러너 대기 및 재호출 |
 
+**개정(2026-12-15, 사용자 지시).** 세션 상한만으로는 작업 비용이 통제되지 않았다. 한 작업(doc-explore)이 세션 6개에서 입력 약 2,000만 토큰을 썼고, 롤오버로 새로 뜬 세션마다 같은 1,960줄 모듈을 다시 읽어 직전 세션과 겹친 줄이 34%→75%로 늘었다. 세 번째 롤오버 뒤의 분할 요청은 알림뿐이라 워커가 상한 없이 계속 돌아 한 세션이 770만을 썼고(위 10-15 사례와 같은 수치), 그 옆에 후속 워커가 떠 같은 worktree를 동시에 고쳤다. 사용자 판단: 세션 단위 상한과 논리적 작업 단위 상한을 구분하고, 분할해도 최초 작업의 누적 사용량을 이어받는다. 원인 고리는 "결함 → 강제 로직 추가 → 코드 증가 → 워커가 읽을 코드 증가 → 상한 도달 → 롤오버 → 재탐색 → 과소비 → 사용량 한도 → 미완료"다.
+- 분할 필요는 워커를 실제로 멈춘다: watchd는 워커를 끝내고 FAILED에 이유를 남기며(`watch_inspect.stop_for_split`), run/repl·protocol은 같은 판정에서 워커를 죽이고 분할 분류를 남긴다(`rollover_paths.wait_with_rollover`).
+- 작업 예산: 단계 경계마다 Codex rollout의 누적 입력(`total_token_usage.input_tokens`, 캐시 포함)을 `rollover_state.json`에 쌓는다. 롤오버·자동 계속·수동 재실행으로 세션이 바뀌어도 이어진다. `task.md`의 `parent_task`로 나눈 작업은 부모(재귀 5단계)의 사용량을 이어받는다. 합이 `task_budget`(기본 6,000,000, `TH_TASK_BUDGET_TOKENS`)을 넘으면 분할로 멈춘다. 위 결정의 "누적은 비용 보고로만"을 이 범위에서 바꾼다.
+- 인계: 롤오버 때 이전 세션이 읽은 파일 범위와 큰 출력 목록을 `HANDOFF_READS.md`로 남기고 th-launch가 재실행 지시문에 붙인다.
+- 재탐색 감지와 유연한 상한: 롤오버 뒤 세션이 직전 세션과 같은 줄을 50% 이상 다시 읽고 상한에 닿으면, 첫 번째는 롤오버하지 않고 그 작업의 상한을 1.5배(최대 150,000)로 한 번 넓혀 이어 가게 하고, 두 번째는 분할로 멈춘다. 줄은 `sed -n a,bp`·`head` 같은 범위 읽기만 센다(통째로 읽은 작은 로그가 비율을 덮기 때문).
+- 큰 로그: `th-log-summary.sh`로 결과 줄·개수·끝부분만 본다. 워커 공통 지시(`worker_suffix.md`)에 규칙을 넣었다. 직접 읽는 것을 막는 검사는 없고 인계문에 큰 출력을 표시한다.
+- 알려진 한계: Codex 워커만 측정한다(agy·Claude 워커는 rollout 없음). 기본 작업 예산 600만은 12-15 실측(작업당 140만~2,000만)에서 정한 값이며 조정 대상이다. 변수·스크립트 안에서 읽은 파일은 세지 못한다. 거대 모듈 분리(`doc_triggers.py` 등)는 후속 검토.
+
+| 경로 | 붙는 지점 |
+| --- | --- |
+| watchd | `watch_inspect.py` 경계 판정(작업 예산·재탐색·분할 종료), `th-launch.sh` 인계문 |
+| run/repl, protocol | `rollover_paths.wait_with_rollover` 분할 시 종료(작업 예산·재탐색은 미연결) |
+| th 밖 직접 실행 | 없음 — 감시 대상 워커가 아님 |
+
 ## TH-D35. STATUS 단계 기록과 replay 정책으로 재시작을 요약한다
 
 **결정.** STATUS에 `START step=… replay=safe|never|inspect`와 `END step=… rc=… out=…`를
