@@ -252,3 +252,25 @@ def handoff_note(activity: SessionActivity, ratio: float = 0.0) -> str:
     if ratio:
         lines.append(f"(직전 세션이 이전 세션과 같은 줄을 {ratio:.0%} 다시 읽었다.)")
     return "\n".join(lines) + "\n"
+
+
+def status_boundary(task: Path) -> tuple[float | None, bytes, bool]:
+    """STATUS as a work boundary: (mtime if the last step ended, text, unsafe).
+
+    Workers often write WORKLOG only at the end (2026-12-15: three survey
+    workers grew to 176k-207k context with a 60k cap because WORKLOG changed
+    once, at completion).  A finished `END step=` line is a boundary too, and
+    a running step marked `replay=never` must not be interrupted.
+    """
+    path = task / "STATUS"
+    try:
+        text = path.read_bytes()
+        mtime = path.stat().st_mtime
+    except OSError:
+        return None, b"", False
+    lines = [
+        line for line in text.decode("utf-8", "replace").splitlines() if line.strip()
+    ]
+    last = lines[-1] if lines else ""
+    unsafe = " START " in f" {last} " and "replay=never" in last
+    return (mtime if " END " in f" {last} " else None), text, unsafe

@@ -27,6 +27,7 @@ from team_harness.task_budget import overlap_ratio
 from team_harness.task_budget import own_usage
 from team_harness.task_budget import REREAD_RATIO
 from team_harness.task_budget import session_activity
+from team_harness.task_budget import status_boundary
 from team_harness.task_budget import task_budget
 from team_harness.tracking.persistence import write_json_atomic
 from team_harness.worker_context import ContextRequest
@@ -282,7 +283,12 @@ def main(task: Path) -> None:
                         mtime = worklog.stat().st_mtime
                         digest = hashlib.sha256(content).hexdigest()
                     except FileNotFoundError:
-                        mtime, digest = None, None
+                        mtime, digest, content = None, None, b""
+                    step_mtime, step_text, step_unsafe = status_boundary(task)
+                    if step_mtime is not None and (mtime is None or step_mtime > mtime):
+                        mtime = step_mtime
+                    if mtime is not None:
+                        digest = hashlib.sha256(content + step_text).hexdigest()
                     activity = session_activity(measurement.source)
                     if activity.total_input is not None:
                         # Any new session (rollover, auto-continue, manual
@@ -323,6 +329,23 @@ def main(task: Path) -> None:
                         or metadata.get("context_budget")
                         or load_worker_context_settings(workspace).soft_cap_tokens
                     )
+                    current = (
+                        measurement.input_tokens
+                        if measurement.measurement_status == "measured"
+                        else None
+                    )
+                    if (
+                        current is not None
+                        and current > 2 * cap
+                        and not step_unsafe
+                        and (mtime is None or mtime <= float(state["last_check"]))
+                    ):
+                        # No boundary while the context doubled the cap: treat
+                        # now as one rather than let the session grow uncapped.
+                        mtime = time.time()
+                        digest = hashlib.sha256(
+                            content + step_text + str(current).encode()
+                        ).hexdigest()
                     action = rollover_decision(
                         measurement.input_tokens
                         if measurement.measurement_status == "measured"

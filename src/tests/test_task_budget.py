@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -221,3 +222,35 @@ def test_new_session_keeps_earlier_usage(boundary: Any, tmp_path: Path):
     watch_inspect.main(task)
     saved = json.loads((task / "rollover_state.json").read_text())
     assert saved["spent"] == 1_000 and saved["session_total"] == 2_000
+
+
+def test_status_step_end_is_a_boundary(boundary: Any):
+    task, calls, source, _ = boundary
+    rollout(source["path"], 1_000, ["ls"])
+    (task / "WORKLOG.md").unlink()
+    (task / "STATUS").write_text("t START step=a replay=safe\nt END step=a rc=0\n")
+    state(task)
+    watch_inspect.main(task)
+    assert calls == [("stop", 12345), ("launch",)]
+
+
+def test_context_over_double_cap_rolls_without_boundary(boundary: Any):
+    task, calls, source, tokens = boundary
+    tokens["current"] = 250
+    rollout(source["path"], 1_000, ["ls"])
+    (task / "STATUS").write_text("t START step=a replay=safe\n")
+    os.utime(task / "WORKLOG.md", (1_000, 1_000))
+    state(task, last_check=2_000)
+    watch_inspect.main(task)
+    assert calls == [("stop", 12345), ("launch",)]
+
+
+def test_double_cap_waits_for_unsafe_step(boundary: Any):
+    task, calls, source, tokens = boundary
+    tokens["current"] = 250
+    rollout(source["path"], 1_000, ["ls"])
+    (task / "STATUS").write_text("t START step=train replay=never\n")
+    os.utime(task / "WORKLOG.md", (1_000, 1_000))
+    state(task, last_check=2_000)
+    watch_inspect.main(task)
+    assert calls == []
