@@ -51,6 +51,21 @@ def test_sleep_limits(tmp_path: Path) -> None:
     assert not run(tmp_path, "sleep 59", env={"TH_JOB_TASK": "job"})
 
 
+def test_repeated_unchanged_read(tmp_path: Path) -> None:
+    source = tmp_path / "source.py"
+    source.write_text("first\nsecond\n")
+    command = f"sed -n '1,2p' {source}"
+    assert not run(tmp_path, command)
+    assert not run(tmp_path, command)
+    assert run(tmp_path, command)
+    assert not run(tmp_path, command, session="another")
+    source.write_text("changed\n")
+    assert not run(tmp_path, command)
+    assert not run(
+        tmp_path, f"echo done >> {tmp_path / 'STATUS'}", env={"TH_ROLE": "worker"}
+    )
+
+
 def test_polling_window(tmp_path: Path) -> None:
     assert not run(tmp_path, "cat /tmp/a/STATUS")
     assert not run(tmp_path, "cat /tmp/a/STATUS")

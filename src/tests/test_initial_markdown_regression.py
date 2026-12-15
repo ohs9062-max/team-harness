@@ -54,7 +54,9 @@ def test_launch_and_relaunch_preserve_original_snapshot(tmp_path: Path) -> None:
     (task / "verify.sh").write_text("exit 0\n")
     (tmp_path / "suffix.md").write_text("test")
     executable = fake / "codex"
-    executable.write_text('#!/bin/sh\necho done > "$TH_WORKER_OUTPUT_DIR/DONE"\n')
+    executable.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$@" > "$TH_WORKER_OUTPUT_DIR/args.txt"\necho done > "$TH_WORKER_OUTPUT_DIR/DONE"\n'
+    )
     executable.chmod(0o755)
     env = os.environ | {
         "HOME": str(tmp_path),
@@ -88,6 +90,10 @@ def test_launch_and_relaunch_preserve_original_snapshot(tmp_path: Path) -> None:
     while not (task / "DONE").exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert (task / "DONE").exists()
+    arguments = (task / "args.txt").read_text()
+    print("fake Codex arguments:", arguments)
+    assert "model_auto_compact_token_limit=60000" in arguments
+    assert "tool_output_token_limit=10000" in arguments
     (repo / "새 file.md").touch()
     assert check_script(task)["verdict"] == "FAIL"
     deadline = time.monotonic() + 10

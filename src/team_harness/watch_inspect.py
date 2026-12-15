@@ -20,6 +20,7 @@ from team_harness.agents.session_capture import _read_prefix_and_tail
 from team_harness.agents.session_capture import extract_session_id
 from team_harness.agents.template import DEFAULT_AGENT_TEMPLATES
 from team_harness.config import load_worker_context_settings
+from team_harness.task_budget import context_cap
 from team_harness.task_budget import handoff_note
 from team_harness.task_budget import inherited_usage
 from team_harness.task_budget import MAX_ADAPTIVE_CAP
@@ -290,6 +291,13 @@ def main(task: Path) -> None:
                     if mtime is not None:
                         digest = hashlib.sha256(content + step_text).hexdigest()
                     activity = session_activity(measurement.source)
+                    new_compaction = activity.compactions > 0 and (
+                        state.get("compaction_source") != measurement.source
+                        or activity.compactions > int(state.get("compactions") or 0)
+                    )
+                    state["compaction_source"] = measurement.source
+                    state["compactions"] = activity.compactions
+                    write_json_atomic(path=state_file, payload=state)
                     if activity.total_input is not None:
                         # Any new session (rollover, auto-continue, manual
                         # relaunch) keeps the task's earlier usage.
@@ -324,10 +332,10 @@ def main(task: Path) -> None:
                         )
                         print(f"split_needed\t0\t{message}")
                         return
-                    cap = int(
-                        state.get("cap")
-                        or metadata.get("context_budget")
-                        or load_worker_context_settings(workspace).soft_cap_tokens
+                    cap = context_cap(
+                        state,
+                        metadata.get("context_budget"),
+                        load_worker_context_settings(workspace).soft_cap_tokens,
                     )
                     current = (
                         measurement.input_tokens
@@ -351,15 +359,18 @@ def main(task: Path) -> None:
                         if measurement.measurement_status == "measured"
                         and decision.reason != "worker_context_disabled"
                         else None,
-                        cap,
+                        int(cap * 1.5),
                         mtime,
                         float(state["last_check"]),
                         int(state["count"]),
                         digest != state.get("last_hash"),
                     )
+                    if not activity.compactions:
+                        action = "continue"
                     ratio = overlap_ratio(activity.reads, state.get("prev_reads"))
                     if (
                         action == "rollover"
+                        and not new_compaction
                         and int(state["count"]) >= 1
                         and ratio >= REREAD_RATIO
                     ):

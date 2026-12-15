@@ -394,14 +394,16 @@ if [[ ${TH_ADOPT_TIMEOUT_SEC:-} =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 if [[ "$worker_type" == "codex" ]]; then
+  compact_cap=$(th_python -c 'import sys; from pathlib import Path; from team_harness.config import load_worker_context_settings; from team_harness.task_budget import context_cap, load_state; from team_harness.worker_context import parse_task_metadata; task, workspace = map(Path, sys.argv[1:]); print(context_cap(load_state(task), parse_task_metadata(task / "task.md").get("context_budget"), load_worker_context_settings(workspace).soft_cap_tokens))' "$task_dir" "$journal_workspace")
+  compact_args=("-c" "model_auto_compact_token_limit=$compact_cap" "-c" "tool_output_token_limit=10000")
   project_doc_args=("-c" "project_doc_max_bytes=0")
   if [[ ${TH_CODEX_PROJECT_DOC:-0} == 1 ]]; then
     project_doc_args=()
   fi
   if [[ "$spawn_mode" == "resume" && -n "$resume_session_id" ]]; then
-    worker_cmd=(codex exec resume -m "$model" -c "model_reasoning_effort=$effort" -c "mcp_servers={}" "${project_doc_args[@]}" --dangerously-bypass-approvals-and-sandbox "$resume_session_id")
+    worker_cmd=(codex exec resume -m "$model" -c "model_reasoning_effort=$effort" -c "mcp_servers={}" "${compact_args[@]}" "${project_doc_args[@]}" --dangerously-bypass-approvals-and-sandbox "$resume_session_id")
   else
-    worker_cmd=(codex exec -m "$model" -c "model_reasoning_effort=$effort" -c "mcp_servers={}" "${project_doc_args[@]}" --dangerously-bypass-approvals-and-sandbox -C "$worktree")
+    worker_cmd=(codex exec -m "$model" -c "model_reasoning_effort=$effort" -c "mcp_servers={}" "${compact_args[@]}" "${project_doc_args[@]}" --dangerously-bypass-approvals-and-sandbox -C "$worktree")
   fi
   timeout 2s "$script_dir/th-env.sh" -m team_harness.launch_pipeline pre "$task_dir" th_launch "$worker_type" "${worker_cmd[@]}" "${@}" -- "$prompt" >/dev/null 2>&1 || true
   (

@@ -14,7 +14,7 @@ from team_harness.worker_context import ContextMeasurement
 
 
 def rollout(path: Path, total: int, commands: list[str], big: int = 0) -> Path:
-    rows = []
+    rows = [{"type": "compacted", "payload": {}}]
     for index, command in enumerate(commands):
         rows.append(
             {
@@ -116,7 +116,7 @@ def boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
     (task / "WORKLOG.md").write_text("progress")
     source = {"path": tmp_path / "r.jsonl"}
-    tokens = {"current": 101}
+    tokens = {"current": 151}
     monkeypatch.setenv("TH_WATCH_ROLLOVER", "1")
     monkeypatch.setattr(watch_inspect, "pid_alive", lambda pid: True)
     monkeypatch.setattr(
@@ -189,13 +189,19 @@ def test_rollover_records_usage_and_handoff(boundary: Any):
 def test_reread_widens_cap_once_then_splits(boundary: Any):
     task, calls, source, _ = boundary
     rollout(source["path"], 300_000, ["sed -n '1,280p' src/big.py"])
-    state(task, count=1, prev_reads={"src/big.py": [[1, 300]]})
+    state(
+        task,
+        count=1,
+        prev_reads={"src/big.py": [[1, 300]]},
+        compaction_source=str(source["path"]),
+        compactions=1,
+    )
     watch_inspect.main(task)
     assert calls == []
     saved = json.loads((task / "rollover_state.json").read_text())
     assert saved["cap"] == 150 and saved["cap_raised"] is True
     (task / "WORKLOG.md").write_text("more progress")
-    watch_inspect.main(task)  # 101 tokens is under the widened cap
+    watch_inspect.main(task)  # 151 tokens is under the widened rollover threshold
     assert calls == []
     saved = json.loads((task / "rollover_state.json").read_text())
     state(
@@ -203,6 +209,8 @@ def test_reread_widens_cap_once_then_splits(boundary: Any):
         count=1,
         cap=100,
         cap_raised=True,
+        compaction_source=str(source["path"]),
+        compactions=1,
         prev_reads={"src/big.py": [[1, 300]]},
         last_hash=hashlib.sha256(b"x").hexdigest(),
     )
@@ -254,3 +262,21 @@ def test_double_cap_waits_for_unsafe_step(boundary: Any):
     state(task, last_check=2_000)
     watch_inspect.main(task)
     assert calls == []
+
+
+def test_compaction_precedes_rollover(boundary: Any):
+    task, calls, source, tokens = boundary
+    tokens["current"] = 160
+    source["path"].write_text("{}\n")
+    state(task)
+    watch_inspect.main(task)
+    assert calls == []
+    rollout(source["path"], 1000, ["ls"])
+    watch_inspect.main(task)
+    assert calls == [("stop", 12345), ("launch",)]
+
+
+def test_context_cap_precedence():
+    assert task_budget.context_cap({"cap": 300}, 200, 100) == 300
+    assert task_budget.context_cap({}, 200, 100) == 200
+    assert task_budget.context_cap({}, None, 100) == 100

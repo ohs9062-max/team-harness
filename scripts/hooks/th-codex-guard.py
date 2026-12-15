@@ -154,6 +154,7 @@ def main():
             state = {'checks': [], 'denied': []}
         state['checks'] = [x for x in state['checks'] if now - x[0] < 600]
         state['denied'] = [x for x in state['denied'] if now - x[0] < 1800]
+        state.setdefault('reads', [])
         if event == 'UserPromptSubmit':
             if session:
                 state['checks'] = [x for x in state['checks'] if x[2] != session]
@@ -166,7 +167,26 @@ def main():
                 rule = 'sleep'
             elif not (worker and result_record(command)) and any(retry == x[1] and (len(x) < 3 or x[2] == session) for x in state['denied']):
                 rule = '권한 거부 재시도'
-            elif not worker and session:
+            elif session and not re.search(r'(?<![<])>(?![>])|>>', command):
+                sys.path.insert(0, os.environ.get('TH_HARNESS_SRC', str(Path(__file__).resolve().parents[2] / 'src')))
+                from team_harness.task_budget import parse_reads
+                cwd = Path(payload.get('cwd') or os.getcwd())
+                entries = []
+                for name, ranges in parse_reads(command).items():
+                    file = (cwd / name).resolve()
+                    if file.name in RESULT_FILES:
+                        continue
+                    try:
+                        mtime = file.stat().st_mtime_ns
+                    except OSError:
+                        continue
+                    entries.extend([str(session), str(file), start, end, mtime] for start, end in ranges)
+                if any(state['reads'].count(entry) >= 2 for entry in entries):
+                    rule = '반복 조회'
+                else:
+                    state['reads'].extend(entries)
+                    state['reads'] = state['reads'][-10000:]
+            if not rule and not worker and session:
                 for item in checks:
                     if sum(item == x[1] and session == x[2] for x in state['checks']) >= 2:
                         rule = '반복 상태 확인'
@@ -183,7 +203,7 @@ def main():
                 log.write(json.dumps({'agent': 'codex', 'rule': rule, 'command': command}, ensure_ascii=False) + '\n')
         except OSError:
             pass
-        reason = f'[th-codex-guard] {rule}: 폴링·재시도 금지. 지금 상태를 사용자에게 보고하고 턴을 끝낼 것. 완료는 watchd 알림으로 사용자에게 간다.'
+        reason = ('[th-codex-guard] 이미 읽은 내용입니다. 필요한 줄만 grep -n으로 확인하세요.' if rule == '반복 조회' else f'[th-codex-guard] {rule}: 폴링·재시도 금지. 지금 상태를 사용자에게 보고하고 턴을 끝낼 것. 완료는 watchd 알림으로 사용자에게 간다.')
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': reason}}, ensure_ascii=False))
 
 

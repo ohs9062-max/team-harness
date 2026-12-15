@@ -40,6 +40,7 @@ _HEAD = re.compile(r"\bhead\s+-(?:n\s*)?(\d+)\s+([^\s;|&'\"<>()]+)")
 @dataclass
 class SessionActivity:
     total_input: int | None = None
+    compactions: int = 0
     reads: dict[str, list[list[int]]] = field(default_factory=dict)
     big_outputs: list[tuple[int, str]] = field(default_factory=list)
 
@@ -115,6 +116,8 @@ def session_activity(rollout: Path | str | None) -> SessionActivity:
                 event = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(event, dict) and event.get("type") == "compacted":
+                activity.compactions += 1
             payload = event.get("payload") if isinstance(event, dict) else None
             if not isinstance(payload, dict):
                 continue
@@ -211,6 +214,11 @@ def load_state(task: Path) -> dict:
     except (OSError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def context_cap(state: dict, context_budget: int | None, soft_cap: int) -> int:
+    """Use the same task cap for Codex compaction and the rollover watcher."""
+    return int(state.get("cap") or context_budget or soft_cap)
 
 
 def own_usage(state: dict) -> int:
